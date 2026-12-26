@@ -15,22 +15,33 @@
     <p id="air"></p>
   </header>
   <div class="views" role="group" aria-label="View">
+    <button data-view="animals" aria-pressed="false" hidden>Animals</button>
     <button data-view="front" aria-pressed="true">Front</button>
     <button data-view="back" aria-pressed="false">Back</button>
     <button data-view="field" aria-pressed="false">Field</button>
     <button data-view="eye" aria-pressed="false">Fertobot’s camera</button>
   </div>
-  <section class="read" aria-label="Live readings">
-    <div class="main"><h2>Hold in the soil</h2><p class="big" id="hold"></p><div class="bar"><i id="holdBar"></i></div><p id="holdNote"></p></div>
-    <div><h2>Wind at the panel</h2><p class="big" id="windNow"></p><p id="windNote"></p></div>
-    <div><h2>Solar panel</h2><p class="big" id="solar"></p><p id="solarNote"></p></div>
-    <div><h2>Battery</h2><p class="big" id="battery"></p><p id="batteryNote"></p></div>
-    <div><h2>Camera sight</h2><p class="big" id="sight"></p><p id="sightNote"></p></div>
-  </section>
   <p id="fail" role="alert" hidden></p>
 </main>
 
+<section class="read" aria-label="Live readings">
+  <div class="main"><h2>Hold in the soil</h2><p class="big" id="hold"></p><div class="bar"><i id="holdBar"></i></div><p id="holdNote"></p></div>
+  <div><h2>Wind at the panel</h2><p class="big" id="windNow"></p><p id="windNote"></p></div>
+  <div><h2>Solar panel</h2><p class="big" id="solar"></p><p id="solarNote"></p></div>
+  <div><h2>Battery</h2><p class="big" id="battery"></p><p id="batteryNote"></p></div>
+  <div><h2>Camera</h2><p class="big" id="sight"></p><p id="sightNote"></p></div>
+</section>
+
 <aside aria-label="Controls">
+  <section>
+    <h2>Animals</h2>
+    <p class="lead">Click one and it walks in to eat the crop.</p>
+    <div class="animals" id="animals" role="group" aria-label="Send an animal into the field"></div>
+    <p class="note" id="eaten"></p>
+    <div class="actions"><button id="away">Send all away</button><button id="regrow">Regrow the crop</button></div>
+    <label class="check"><input type="checkbox" id="alarm"> Buzzer scares off animals it sees</label>
+    <p class="note" id="guard" aria-live="polite"></p>
+  </section>
   <section>
     <h2>Weather</h2>
     <div class="weather" role="group" aria-label="Weather">
@@ -51,11 +62,11 @@
     <div class="seg" role="group" aria-label="Clock speed">
       <button data-speed="0" aria-pressed="false">Paused</button><button data-speed="1" aria-pressed="false">Real time</button><button data-speed="60" aria-pressed="true">1 min/s</button><button data-speed="1200" aria-pressed="false">20 min/s</button>
     </div>
-    <p class="note">Speed changes the sun, soil water and battery. Wind, sway and raindrops always run in real time.</p>
+    <p class="note">Speed changes the sun, soil water and battery. Wind, rain and animals always move in real time.</p>
   </section>
   <section>
     <h2>In the ground</h2>
-    <svg id="soil" viewBox="0 0 320 190" role="img" aria-label="Cutaway of the soil with the buried legs"></svg>
+    <div id="soil" role="img" aria-label="Cutaway of the soil with the buried legs"><canvas></canvas></div>
     <p id="water" class="note"></p>
     <label for="depth">Legs dug in <output id="depthOut"></output></label><input type="range" id="depth" min="10" max="55">
     <label for="tilt">Panel tilt <output id="tiltOut"></output></label><input type="range" id="tilt" min="0" max="60">

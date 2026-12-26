@@ -7,7 +7,7 @@
     "dev": "vite --open",
     "build": "vite build",
     "preview": "vite preview --open",
-    "test": "node --test tests/"
+    "test": "node --test"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.0",

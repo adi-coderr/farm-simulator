@@ -1,0 +1,90 @@
+// What the electronics do when something moves: the steps and timings of esp32_wifi_cam.ino, with a physical
+// model of what the motion sensor can feel and what the camera can see.
+import { GUARD as K, SITE } from '../config.js';
+import { FACING } from './animals.js';
+import { PIPE_HEAD } from './post.js';
+
+const bell = (r) => (r() + r() + r() - 1.5) * 2; // random, mean 0, standard deviation 1
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+export const LENS_HEIGHT = PIPE_HEAD - 0.05;
+const half = Math.tan((K.cameraDiagonalDeg * Math.PI) / 360);
+export const CAMERA_FOV = { across: 2 * Math.atan(half * 0.8), tall: 2 * Math.atan(half * 0.6) }; // 4:3 picture
+
+/** Heat signal at the motion sensor: temperature difference x size / distance^2, faded by fog and rain. */
+export function heatSignal(a, d, temp, sunlight, beta) {
+  const surface = temp + (35 - temp) * a.sp.coat + 0.008 * sunlight; // sun warms the coat, leaves stay near air temperature
+  return (Math.abs(surface - temp) * a.sp.side * Math.exp(-beta * d)) / Math.max(d, 0.5) ** 2;
+}
+const THRESHOLD = (8 * 0.6) / K.pirRange ** 2; // a walking person, 8 C warmer than the background, at the rated range
+
+/** How sure the AI is of an animal, on average: more pixels, contrast and light help; the crop hides its legs, and the
+ *  edge of the picture may cut it off (part = share of it in the picture). */
+export function confidence(a, d, contrast, lux, part = 1) {
+  const tall = a.sp.height * a.scale, seen = clamp((tall - 0.7 * SITE.cropHeight) / tall, 0.15, 1);
+  const pixels = (tall * seen * K.pictureHeight) / (2 * Math.tan(CAMERA_FOV.tall / 2)) / d;
+  const light = clamp(Math.log(lux / K.darkLux) / Math.log(K.brightLux / K.darkLux), 0, 1);
+  const framed = clamp(part / 0.2, 0, 1) * (0.6 + 0.4 * part);
+  return 0.95 * (1 - Math.exp(-pixels / 42)) * (0.55 + 0.45 * seen) * a.sp.known * framed * clamp((contrast - 0.04) / 0.3, 0, 1) * light;
+}
+
+/** Share of an animal's length, tail to nose, that is inside the picture. */
+export function inPicture(a) {
+  const tail = a.sp.tail[0][1] * a.scale, nose = a.sp.muzzle[1] * a.scale; let n = 0;
+  for (let i = 0; i < 9; i++) { const p = a.world(0, tail + ((nose - tail) * i) / 8); if (Math.abs(wrap(Math.atan2(p.x, p.z) - FACING)) < CAMERA_FOV.across / 2) n++; }
+  return n / 9;
+}
+
+export class Guard {
+  constructor(rnd = Math.random) { this.rnd = rnd; this.alarm = false; this.state = 'asleep'; this.t = 0; this.hold = -1; this.next = 0; this.photos = 0; this.seen = []; this.recent = []; this.log = []; this.quiet = 0; this.ringEnd = -1; this.beeps = false; this.motion = false; this.beside = false; }
+  get ringing() { return this.t < this.ringEnd; }
+  get cameraOn() { return this.state === 'settling' || this.state === 'watching'; }
+  get awake() { return this.state !== 'asleep' && this.state !== 'off'; }
+  #say(text) { this.log.push(text); if (this.log.length > 40) this.log.shift(); }
+
+  step(dt, world) {
+    this.t += dt; const t = this.t, { herd, light, temp, beta } = world;
+    if (world.battery <= 0 && world.solarW < 0.5) { this.state = 'off'; this.motion = false; this.beeps = false; this.seen = []; return; }
+    if (this.state === 'off') this.state = 'asleep';
+
+    const upright = world.post.lean < 0.35; // a fallen sensor faces the ground
+    this.motion = false;
+    if (upright) for (const a of herd.list) {
+      const d = a.distance, off = Math.abs(wrap(Math.atan2(a.x, a.z) - FACING)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
+      const moving = Math.min(1, a.speed / 0.4 + (a.state === 'eat' ? 0.3 : 0)); // a still animal is invisible to it
+      if (heatSignal(a, d, temp, light.ghi, beta) * moving > THRESHOLD) this.motion = true;
+    }
+    if (this.motion) this.hold = t + K.motionHoldS;
+
+    if (this.state === 'asleep' && this.motion) {
+      this.state = 'waking'; this.until = t + K.wakeS; this.since = t; this.checked = this.hits = this.rings = this.streak = 0; this.recent = []; this.#say('Woken up by the motion sensor');
+    } else if (this.state === 'waking' && t >= this.until) { this.state = 'settling'; this.until = t + K.settleS; this.#say('Motion woke the board: checking for animals');
+    } else if (this.state === 'settling' && t >= this.until) { this.state = 'watching'; this.next = t; }
+    if (this.state === 'watching') {
+      if (t >= this.next) { this.next = t + K.photoEveryS; this.#photo(world); }
+      if (t > this.hold && !this.ringing) { this.#say(`Motion ended after ${Math.round(t - this.since)} s: ${this.checked} photos checked, animal in ${this.hits}, alarm rang ${this.rings} time${this.rings === 1 ? '' : 's'}`); this.state = 'asleep'; this.seen = []; }
+    }
+    const was = this.beeps; this.beeps = this.ringing && (t - this.ringStart) % (K.beepOnS + K.beepOffS) < K.beepOnS;
+    if (this.beeps && !was) { this.beepAt = t; herd.hear(world); }
+  }
+
+  #photo(world) {
+    this.photos++; this.checked++; this.beside = false; // beside: an animal is close, but outside the picture
+    const now = [], t = this.t;
+    for (const a of world.herd.list) {
+      const d = a.distance, part = inPicture(a); if (d > 40 || world.post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
+      // The answer differs from animal to animal, slowly with how it stands, and again in every photo
+      a.look = 0.975 * (a.look ?? bell(this.rnd)) + 0.22 * bell(this.rnd);
+      const mean = confidence(a, d, world.contrastAt(d), world.lux, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (a.look + bell(this.rnd)), 0, 0.97);
+      if (c >= 0.25) { a.sure = a.sure ? a.sure + (c - a.sure) * 0.15 : c; now.push({ id: a.id, name: a.sp.seenAs, sure: c, steady: a.sure, t }); }
+    }
+    now.sort((a, b) => b.sure - a.sure); const best = now[0], hit = Boolean(best && best.sure >= K.minConfidence);
+    this.seen = [...now, ...this.seen.filter((s) => t - s.t < 0.6 && !now.some((q) => q.id === s.id))]; // one missed photo does not make it vanish
+    this.recent.push(hit); if (this.recent.length > 20) this.recent.shift(); // the last 5 seconds
+    this.streak = hit ? this.streak + 1 : 0; if (hit) this.hits++;
+    if (hit && this.streak === 1) this.#say(`Animal check: ${best.name} ${Math.round(best.sure * 100)}%`);
+    if (this.streak >= K.photosToRing && this.t > this.quiet && !this.ringing && this.alarm) {
+      this.ringStart = this.t; this.ringEnd = this.t + K.ringS; this.quiet = this.ringEnd + K.pauseS; this.rings++;
+      this.#say(`ANIMAL DETECTED: ${best.name} ${Math.round(best.sure * 100)}%: buzzer ON for ${K.ringS} s`);
+    }
+  }
+}

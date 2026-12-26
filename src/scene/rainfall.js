@@ -1,93 +1,87 @@
-// Falling rain. Each drop is a real drop: size from the Marshall-Palmer spectrum, gravity against
-// quadratic drag, carried by the wind and gusts. We draw a sample of them in a box round the viewer.
+// Falling rain. Every drop has a real size (Marshall-Palmer), falls at the real speed for that size (Atlas) and is
+// carried by the wind. A map of what stands in the way (leaves, animals, the panel) ends its fall there, with a splash.
+// The graphics card moves the drops; each one drawn stands for about 60 real ones.
 import * as THREE from 'three';
 import { PRODUCT as P } from '../config.js';
-import { G, dropConcentration, sampleDrop, terminalVelocity } from '../physics/air.js';
-import { PANEL_Y, PIPE_BASE, PIPE_TOP } from '../physics/post.js';
-import { groundHeight } from './farm.js';
+import { mpLambda } from '../physics/air.js';
+import { GAP } from '../physics/crop.js';
+import { FIELD, PATH_WIDTH, ROW, groundHeight } from '../physics/land.js';
+import { PIPE_TOP, PIPE_BASE } from '../physics/post.js';
+import { BONES } from '../animals/sculpt.js';
+import { U } from './shading.js';
 
-const MAX = 14000, SIZE = 13, HIGH = 7.5, SHUTTER = 1 / 45, DROPLETS = 2600;
+const N = 256, CELL = 0.08, X0 = -8, BOX = 14, HIGH = 7, WETTEST = 120, SITES = 24, QUEUE = 8, DRIP = 4.5; // metres, mm/h, mm
+
+/** Seen from above: the height each drop would hit, and the underside of what it hits. */
+class Shelter {
+  constructor(world) {
+    this.world = world; this.data = new Float32Array(N * N * 4); this.texture = new THREE.DataTexture(this.data, N, N, THREE.RGBAFormat, THREE.FloatType); this.wait = 0; this.v = new THREE.Vector3();
+    let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), edge = FIELD.x0 - PATH_WIDTH - 1.25; this.leafy = Float32Array.from({ length: N * N }, () => (rnd() < 0.16 ? 0 : 0.55 + 0.45 * rnd())); this.still = new Float32Array(N * N * 4);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { // ground, and the neighbours' maize and crop
+      const x = X0 + (i + 0.5) * CELL, z = X0 + (j + 0.5) * CELL, g = groundHeight(x, z), k = j * N + i, leaf = this.leafy[k], up = x < edge ? 1.7 * leaf : z < edge && Math.abs(x / ROW - Math.round(x / ROW)) > 0.18 ? 0.4 * leaf : 0; this.still.set([g + up, -99, g, up ? 1 : 0], k * 4);
+    }
+  }
+  #disc(x, z, r, top, under, kind, leafy) {
+    const d = this.data, i0 = Math.max(0, Math.floor((x - r - X0) / CELL)), i1 = Math.min(N - 1, Math.floor((x + r - X0) / CELL)), j0 = Math.max(0, Math.floor((z - r - X0) / CELL)), j1 = Math.min(N - 1, Math.floor((z + r - X0) / CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const dx = X0 + (i + 0.5) * CELL - x, dz = X0 + (j + 0.5) * CELL - z, q = (dx * dx + dz * dz) / (r * r); if (q > 1) continue; const c = j * N + i, k = c * 4, h = leafy ? d[k + 2] + top * this.leafy[c] * (1 - 0.6 * q) : top - 0.35 * r * q; if (h > d[k]) { d[k] = h; d[k + 1] = under; d[k + 3] = kind; } }
+  }
+  update(dt, animals, bot) {
+    if ((this.wait -= dt) > 0) return; this.wait = 0.08; const { world, v } = this, { crop, post } = world, far = X0 + N * CELL; this.data.set(this.still);
+    for (let i = 0; i < crop.count; i++) if (crop.x[i] < far && crop.z[i] < far) this.#disc(crop.x[i], crop.z[i], (GAP / 2 + 0.05) * crop.size[i], crop.height(i), -99, 1, true);
+    for (const [a, r] of animals.rigs) if (r.legs) for (const [b, k] of [[BONES.hips, 1.15], [BONES.chest, 1.2], [BONES.neckA, 0.8], [BONES.neckB, 0.55], [BONES.head, 0.6]]) { v.copy(r.P[b]).applyMatrix4(r.body); if (b === BONES.hips) { const f = a.forward; for (const s of [-0.9, 0, 0.9]) this.#disc(v.x + f.x * a.sp.hip * s * 0.45, v.z + f.z * a.sp.hip * s * 0.45, a.sp.girth * k * a.scale, v.y + a.sp.girth * 0.75 * a.scale, a.hip * 0.5, 2); } else this.#disc(v.x, v.z, a.sp.girth * k * a.scale, v.y + a.sp.girth * 0.5 * a.scale, v.y - a.sp.girth, 2); }
+    const m = bot.parts.head.matrixWorld, hw = P.panel.width / 2, hd = P.panel.depth / 2; for (let x = -hw; x <= hw + 0.001; x += hw / 10) for (let z = -hd; z <= hd + 0.001; z += hd / 7) { v.set(x, P.panel.thickness / 2, z).applyMatrix4(m); this.#disc(v.x, v.z, 0.05, v.y + 0.004, v.y - 0.33, 3); }
+    if (post.lean < 0.3) { const t = post.place({ x: 0, y: PIPE_TOP, z: 0 }); this.#disc(t.x, t.z, 0.06, t.y, PIPE_BASE, 3); } this.texture.needsUpdate = true;
+  }
+}
+
+const VERT = /* glsl */`
+  attribute vec4 drop; attribute float rank; uniform highp sampler2D tRoof; uniform vec3 uCentre, uEdgeA, uEdgeB; uniform vec2 uDrift, uWind; uniform float uClock, uThin, uPx, uDripEvery; uniform vec3 uSH[ 9 ]; varying float vA, vAcross, vAlong; varying vec3 vLight;
+  float h1( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
+  vec4 roof( vec2 p ) { ivec2 c = ivec2( floor( ( p - ${X0.toFixed(1)} ) / ${CELL} ) ); return any( lessThan( c, ivec2( 0 ) ) ) || any( greaterThanEqual( c, ivec2( ${N} ) ) ) ? vec4( -0.055, -99.0, -0.055, 0.0 ) : texelFetch( tRoof, c, 0 ); }
+  void main() {
+    float D = drop.w, vt = max( 0.1, 9.65 - 10.3 * exp( -0.6 * D ) ), id = rank * 977.0 + drop.x * 131.0, since = -1.0, ends = 0.24; vec3 at, V, land = vec3( 0.0 ); vA = 0.0; vAcross = position.x; vAlong = position.y;
+    bool drip = rank < 0.0, on = true; vec2 wind = uWind;
+    if ( drip ) { // water that ran down the panel leaves its lower edge
+      float every = uDripEvery * ${QUEUE.toFixed(1)} * ( 0.6 + 0.8 * drop.z ), clock = uClock / every + drop.y, t = fract( clock ) * every; on = t < 1.1 && uDripEvery < 60.0; at = mix( uEdgeA, uEdgeB, drop.x ); at.y -= 4.905 * t * t; at.xz += wind * t * t * 0.35; V = vec3( wind.x * t * 0.7, - 9.81 * t, wind.y * t * 0.7 ); vt = max( 0.5, 9.81 * t ); id += floor( clock );
+      vec4 r = roof( at.xz ); if ( at.y < r.x && r.w < 2.5 ) { float fall = sqrt( max( 0.0, 2.0 * ( mix( uEdgeA.y, uEdgeB.y, drop.x ) - r.x ) / 9.81 ) ); since = max( 0.0, t - fall ); land = vec3( at.x, r.x, at.z ); }
+    } else {
+      on = rank < exp( - uThin * D ); float H = ${HIGH.toFixed(1)} + vt * ends, turn = drop.y - vt * uClock / H, y = fract( turn ) * H - vt * ends; id += floor( turn );
+      vec2 xz = fract( drop.xz + vec2( h1( id ), h1( id + 3.7 ) ) + ( uDrift - uCentre.xz ) / ${BOX.toFixed(1)} ) * ${BOX.toFixed(1)} - ${(BOX / 2).toFixed(1)} + uCentre.xz; at = vec3( xz.x, y, xz.y ); V = vec3( wind.x, - vt, wind.y );
+      // Look back up the way it came: the first thing in its path is where it ended
+      for ( int k = 8; k >= 0; k -- ) { float up = float( k ) * 0.31; vec2 q = xz - wind * ( up / vt ); vec4 r = roof( q ); if ( y + up < r.x && y + up > r.y ) { since = ( r.x - y ) / vt; land = vec3( xz.x - wind.x * since, r.x, xz.y - wind.y * since ); break; } }
+      if ( on ) { vec2 off = abs( xz - uCentre.xz ) / ${(BOX / 2).toFixed(1)}; vA = 1.0 - smoothstep( 0.75, 1.0, max( off.x, off.y ) ); }
+    }
+    if ( drip ) vA = 1.0; gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); if ( ! on || vA <= 0.0 ) return; bool splash = since >= 0.0; if ( splash != ( position.z > 0.5 ) || since > ends ) return;
+    vec3 a, b; float w;
+    if ( splash ) { // a little crown of droplets, thrown up and pulled back down
+      float n = position.z + id * 1.7, turn = 6.2832 * h1( n ), hard = 0.4 + 0.5 * min( D / 3.0, 1.4 ); vec3 v = vec3( cos( turn ), 0.0, sin( turn ) ) * ( 0.25 + 0.6 * h1( n + 1.3 ) ) * hard; v.y = ( 0.7 + 1.1 * h1( n + 2.1 ) ) * hard; vec3 p = land + v * since; p.y += 0.004 - 4.905 * since * since; if ( p.y < land.y ) return;
+      a = ( viewMatrix * vec4( p, 1.0 ) ).xyz; b = ( viewMatrix * vec4( p - ( v - vec3( 0.0, 9.81 * since, 0.0 ) ) * 0.006, 1.0 ) ).xyz; w = 0.00045 + 0.0005 * h1( n + 5.0 ); vA *= 0.75 * ( 1.0 - since / ends ) * ( 1.0 - smoothstep( 6.0, 9.0, - a.z ) );
+    } else { a = ( viewMatrix * vec4( at, 1.0 ) ).xyz; b = ( viewMatrix * vec4( at - V * 0.016, 1.0 ) ).xyz; w = D * 0.0005; vA *= min( drip ? 0.42 : 0.5, ( drip ? 10.0 : 38.0 ) * w / max( length( b - a ), 0.004 ) ) * smoothstep( 0.5, 2.4, - a.z ); }
+    if ( a.z > -0.12 || b.z > -0.12 ) return; float thin = max( w, 0.55 * uPx * - a.z ); vA *= max( w / thin, 0.3 ); vec3 along = b - a; if ( length( along ) < 2.0 * w ) along = normalize( along + vec3( 0.0, 1e-5, 0.0 ) ) * 2.0 * w;
+    vec3 side = normalize( cross( along, a ) ) * thin; gl_Position = projectionMatrix * vec4( a + along * position.y + side * position.x, 1.0 );
+    vLight = max( vec3( 0.0 ), uSH[ 0 ] + uSH[ 1 ] - uSH[ 6 ] - uSH[ 8 ] ) * 0.3183; // a drop is a lens: it shows the bright sky
+  }`;
+const FRAG = /* glsl */`
+  varying float vA, vAcross, vAlong; varying vec3 vLight; uniform float uClip;
+  void main() { gl_FragColor = vec4( min( vLight * 1.05, vec3( uClip ) ), vA * ( 1.0 - 0.8 * vAcross * vAcross ) * ( 1.0 - 0.7 * vAlong ) ); }`;
 
 export class Rainfall {
-  constructor(scene) {
-    this.p = new Float32Array(MAX * 3); this.v = new Float32Array(MAX * 3); this.D = new Float32Array(MAX); this.live = 0;
-    const g = new THREE.BufferGeometry(); this.line = new Float32Array(MAX * 6); this.alpha = new Float32Array(MAX * 2);
-    g.setAttribute('position', new THREE.BufferAttribute(this.line, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('a', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
-    this.color = { value: new THREE.Color() };
-    this.streaks = new THREE.LineSegments(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { c: this.color },
-      vertexShader: 'attribute float a; varying float k; void main(){ vec4 m = modelViewMatrix*vec4(position,1.); k = a*smoothstep(.25,1.2,-m.z)*clamp(5./-m.z,.35,1.); gl_Position = projectionMatrix*m; }',
-      fragmentShader: 'uniform vec3 c; varying float k; void main(){ gl_FragColor = vec4(c, k); }' }));
-    this.streaks.frustumCulled = false; scene.add(this.streaks);
-
-    // Splash and drip droplets: plain ballistic flight
-    this.sp = new Float32Array(DROPLETS * 3).fill(-50); this.sv = new Float32Array(DROPLETS * 3); this.next = 0; this.dripDebt = 0;
-    const s = new THREE.BufferGeometry(); s.setAttribute('position', new THREE.BufferAttribute(this.sp, 3).setUsage(THREE.DynamicDrawUsage));
-    this.points = new THREE.Points(s, new THREE.PointsMaterial({ size: 0.007, transparent: true, opacity: 0.75, depthWrite: false })); this.points.frustumCulled = false; scene.add(this.points);
-    this.a = new THREE.Vector3(); this.inv = new THREE.Matrix4();
+  constructor(scene, world, count) {
+    this.world = world; this.shelter = new Shelter(world); this.wind = { x: 0, z: 0 }; const v = (value) => ({ value });
+    this.u = { tRoof: v(this.shelter.texture), uCentre: v(new THREE.Vector3()), uEdgeA: v(new THREE.Vector3()), uEdgeB: v(new THREE.Vector3()), uDrift: v(new THREE.Vector2()), uWind: v(new THREE.Vector2()), uClock: v(0), uThin: v(9), uPx: v(0.001), uDripEvery: v(99), uSH: U.uSH, uClip: U.uClip };
+    // One streak and five splash droplets for each drop
+    const g = new THREE.InstancedBufferGeometry(), pos = [], idx = []; for (let q = 0; q < 6; q++) { const b = q * 4; for (const [x, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) pos.push(x, y, q); idx.push(b, b + 1, b + 2, b, b + 2, b + 3); } g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    const drips = SITES * QUEUE, n = drips + count, drop = new Float32Array(n * 4), rank = new Float32Array(n), L = mpLambda(WETTEST), top = 1 - Math.exp(-L * 5), site = Array.from({ length: SITES }, Math.random);
+    for (let i = 0; i < n; i++) { const d = i < drips; drop.set(d ? [(Math.floor(i / QUEUE) + 0.2 + 0.6 * site[Math.floor(i / QUEUE)]) / SITES, (i % QUEUE) / QUEUE + site[Math.floor(i / QUEUE)] * 9.7 + Math.random() * 0.09, (site[Math.floor(i / QUEUE)] * 5.3) % 1, DRIP * (0.75 + 0.35 * Math.random())] : [Math.random(), Math.random(), Math.random(), 0.5 - Math.log(1 - Math.random() * top) / L], i * 4); rank[i] = d ? -1 : Math.random(); }
+    g.setAttribute('drop', new THREE.InstancedBufferAttribute(drop, 4)); g.setAttribute('rank', new THREE.InstancedBufferAttribute(rank, 1)); g.instanceCount = n;
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide })); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; this.mesh.visible = false; scene.add(this.mesh);
   }
-  #spawn(i, box, R, wind, anywhere) {
-    const D = (this.D[i] = sampleDrop(R)), vt = terminalVelocity(D), k = i * 3, y = anywhere ? Math.random() * HIGH : HIGH + Math.random() * 0.4;
-    this.p[k] = box.x + (Math.random() - 0.5) * SIZE; this.p[k + 1] = y; this.p[k + 2] = box.z + (Math.random() - 0.5) * SIZE;
-    const w = wind.at(Math.max(y, 0.5)); this.v[k] = w.x; this.v[k + 1] = -vt; this.v[k + 2] = w.z;
-  }
-  #splash(x, y, z, D, n) {
-    for (let j = 0; j < n; j++) {
-      const k = this.next * 3, a = Math.random() * 6.283, s = (0.35 + Math.random() * 0.9) * Math.min(1.5, D / 2.5); this.next = (this.next + 1) % DROPLETS;
-      this.sp[k] = x; this.sp[k + 1] = y + 0.005; this.sp[k + 2] = z; this.sv[k] = Math.cos(a) * s * 0.7; this.sv[k + 1] = 0.6 + s; this.sv[k + 2] = Math.sin(a) * s * 0.7;
-    }
-  }
-  update(dt, world, camera, target, bot) {
-    const R = world.now.rain, { wind } = world, gust = world.gust;
-    const want = R < 0.05 ? 0 : Math.min(MAX, Math.round(dropConcentration(R) * 8)); // about 8 of every 1270 m3 worth
-    // Keep the box between the viewer and what they look at
-    const view = this.a.copy(target).sub(camera.position).setLength(Math.min(4.5, camera.position.distanceTo(target))).add(camera.position), box = { x: view.x, z: view.z };
-    const gustNow = [0.2, 1, 2, 4, 6, 8].map((y) => wind.at(y, gust));
-    while (this.live < want) this.#spawn(this.live++, box, R, wind, true);
-    this.live = Math.max(want, 0);
-
-    const panel = bot.parts.head; panel.updateWorldMatrix(true, false); const M = this.inv.copy(panel.matrixWorld).invert(), q = new THREE.Vector3(), q0 = new THREE.Vector3();
-    const { p, v, line, alpha } = this, hw = P.panel.width / 2, hd = P.panel.depth / 2, h2 = SIZE / 2, r2 = (P.pipe.outerDiameter / 2) ** 2, standing = world.post.lean < 0.3;
-    const steps = Math.max(1, Math.ceil(dt / 0.02)), h = dt / steps;
-    for (let i = 0; i < this.live; i++) {
-      const k = i * 3, vt = terminalVelocity(this.D[i]), drag = G / (vt * vt); let dead = false;
-      for (let s = 0; s < steps && !dead; s++) {
-        const y = p[k + 1], w = gustNow[y < 0.5 ? 0 : y < 1.5 ? 1 : y < 3 ? 2 : y < 5 ? 3 : y < 7 ? 4 : 5];
-        const rx = v[k] - w.x, ry = v[k + 1], rz = v[k + 2] - w.z, c = Math.min(drag * Math.hypot(rx, ry, rz) * h, 0.9);
-        v[k] -= rx * c; v[k + 1] -= ry * c + G * h; v[k + 2] -= rz * c;
-        const ox = p[k], oy = y, oz = p[k + 2]; p[k] += v[k] * h; p[k + 1] += v[k + 1] * h; p[k + 2] += v[k + 2] * h;
-        if (Math.abs(ox) < 2.2 && Math.abs(oz) < 2.2 && oy < 2) {
-          q0.set(ox, oy, oz).applyMatrix4(M); q.set(p[k], p[k + 1], p[k + 2]).applyMatrix4(M);
-          if (q0.y > 0.013 && q.y <= 0.013) {
-            const f = (q0.y - 0.013) / (q0.y - q.y), x = q0.x + (q.x - q0.x) * f, z = q0.z + (q.z - q0.z) * f;
-            if (Math.abs(x) < hw && Math.abs(z) < hd) { this.#splash(ox + (p[k] - ox) * f, oy + (p[k + 1] - oy) * f, oz + (p[k + 2] - oz) * f, this.D[i], 3); dead = true; }
-          } else if (standing && p[k + 1] > PIPE_BASE && p[k + 1] < PIPE_TOP && p[k] ** 2 + p[k + 2] ** 2 < r2) { this.#splash(p[k], p[k + 1], p[k + 2], this.D[i], 1); dead = true; }
-        }
-        if (!dead && p[k + 1] < 0.12) { const g = groundHeight(p[k], p[k + 2]); if (p[k + 1] <= g) { if (Math.hypot(p[k] - camera.position.x, p[k + 2] - camera.position.z) < 6) this.#splash(p[k], g, p[k + 2], this.D[i], 2); dead = true; } }
-      }
-      if (dead) this.#spawn(i, box, R, wind, false);
-      for (const [o, b] of [[0, box.x], [2, box.z]]) { const e = p[k + o] - b; if (e > h2) p[k + o] -= SIZE; else if (e < -h2) p[k + o] += SIZE; }
-      const j = i * 6; // streak length = what a 1/45 s exposure would smear
-      line[j] = p[k]; line[j + 1] = p[k + 1]; line[j + 2] = p[k + 2]; line[j + 3] = p[k] - v[k] * SHUTTER; line[j + 4] = p[k + 1] - v[k + 1] * SHUTTER; line[j + 5] = p[k + 2] - v[k + 2] * SHUTTER;
-      const a = Math.min(0.85, 0.22 + this.D[i] * 0.17); alpha[i * 2] = a; alpha[i * 2 + 1] = a * 0.3;
-    }
-    const g = this.streaks.geometry; g.setDrawRange(0, this.live * 2); g.attributes.position.needsUpdate = g.attributes.a.needsUpdate = true; this.streaks.visible = this.live > 0;
-
-    // Water caught by the panel leaves its lowest edge in 5 mm drips
-    const n = world.post.panelNormal;
-    this.dripDebt += Math.max(0, n.y) * P.panel.width * P.panel.depth * (R / 3.6e6) * dt / 5e-8;
-    while (this.dripDebt >= 1) {
-      this.dripDebt -= 1; const k = this.next * 3; this.next = (this.next + 1) % DROPLETS;
-      q.set((Math.random() - 0.5) * 2 * hw, -0.014, hd + 0.004).applyMatrix4(panel.matrixWorld); this.sp.set([q.x, q.y, q.z], k); this.sv.set([0, 0, 0], k);
-    }
-    const w = gustNow[1];
-    for (let i = 0; i < DROPLETS; i++) {
-      const k = i * 3; if (this.sp[k + 1] < -1) continue;
-      this.sv[k] += (w.x - this.sv[k]) * dt * 0.9; this.sv[k + 1] -= G * dt; this.sv[k + 2] += (w.z - this.sv[k + 2]) * dt * 0.9;
-      for (let c = 0; c < 3; c++) this.sp[k + c] += this.sv[k + c] * dt;
-      if (this.sp[k + 1] < -0.05) this.sp[k + 1] = -50;
-    }
-    this.points.geometry.attributes.position.needsUpdate = true;
-    const b = 0.25 + 0.65 * THREE.MathUtils.smoothstep(world.sun.elevation, -8, 12); this.color.value.setRGB(b, b * 1.02, b * 1.05); this.points.material.color.setRGB(b, b, b);
+  update(dt, camera, height, animals, bot) {
+    const { u, world, wind } = this, R = world.now.rain; this.mesh.visible = R > 0.05; if (!this.mesh.visible) return; this.shelter.update(dt, animals, bot);
+    const w = world.wind.at(2.5, world.gust), k = 1 - Math.exp(-dt / 0.45); wind.x += (w.x - wind.x) * k; wind.z += (w.z - wind.z) * k; // drops need about half a second to follow a gust
+    u.uWind.value.set(wind.x, wind.z); u.uDrift.value.x = (u.uDrift.value.x + wind.x * dt) % (BOX * 64); u.uDrift.value.y = (u.uDrift.value.y + wind.z * dt) % (BOX * 64); u.uClock.value = (u.uClock.value + dt) % 600; u.uThin.value = mpLambda(R) - mpLambda(WETTEST);
+    const e = camera.matrixWorld.elements, l = Math.hypot(e[8], e[10]) || 1; u.uCentre.value.set(e[12] - (e[8] / l) * BOX * 0.36, 0, e[14] - (e[10] / l) * BOX * 0.36); u.uPx.value = 2 / (camera.projectionMatrix.elements[5] * height);
+    const m = bot.parts.head.matrixWorld, { width, depth, thickness } = P.panel; for (const [q, x] of [[u.uEdgeA, -0.47], [u.uEdgeB, 0.47]]) q.value.set(x * width, -thickness / 2, depth / 2 + 0.003).applyMatrix4(m);
+    const caught = Math.max(0, world.post.panelNormal.y) * width * depth * (R / 3.6e6), one = (Math.PI / 6) * (DRIP / 1000) ** 3; u.uDripEvery.value = Math.min(99, (SITES * one) / Math.max(caught, 1e-12)); // seconds between drips at one spot
   }
 }

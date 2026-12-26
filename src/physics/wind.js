@@ -9,9 +9,10 @@ export class Wind {
     this.comp = Array.from({ length: N }, (_, i) => {
       const f = Math.exp(lo + i * step); // reduced frequency n z / U
       return {
-        f, pu: rnd() * TWO_PI, pv: rnd() * TWO_PI,
+        f, pu: rnd() * TWO_PI, pv: rnd() * TWO_PI, pw: rnd() * TWO_PI,
         au: Math.sqrt(2 * step * (105 * f) / Math.pow(1 + 33 * f, 5 / 3)),
         av: Math.sqrt(2 * step * (17 * f) / Math.pow(1 + 9.5 * f, 5 / 3)),
+        aw: Math.sqrt(2 * step * (2.1 * f) / (1 + 5.3 * Math.pow(f, 5 / 3))),
       };
     });
   }
@@ -25,19 +26,19 @@ export class Wind {
   }
   step(dt) {
     const k = (TWO_PI * this.mean(ZREF)) / ZREF * dt;
-    for (const c of this.comp) { c.pu = (c.pu + c.f * k) % TWO_PI; c.pv = (c.pv + c.f * k) % TWO_PI; }
+    for (const c of this.comp) { c.pu = (c.pu + c.f * k) % TWO_PI; c.pv = (c.pv + c.f * k) % TWO_PI; c.pw = (c.pw + c.f * k) % TWO_PI; }
   }
-  /** Gust along (u) and across (v) the wind, `tau` seconds from now. */
+  /** Gust along (u), across (v) and up (w), `tau` seconds from now. */
   gust(tau = 0) {
     const w = (TWO_PI * this.mean(ZREF)) / ZREF * tau, us = this.uStar;
-    let u = 0, v = 0;
-    for (const c of this.comp) { u += c.au * Math.cos(c.pu + c.f * w); v += c.av * Math.cos(c.pv + c.f * w); }
-    return { u: u * us, v: v * us };
+    let u = 0, v = 0, up = 0;
+    for (const c of this.comp) { u += c.au * Math.cos(c.pu + c.f * w); v += c.av * Math.cos(c.pv + c.f * w); up += c.aw * Math.cos(c.pw + c.f * w); }
+    return { u: u * us, v: v * us, w: up * us };
   }
-  /** Horizontal wind vector at height z, given a gust sample. */
+  /** Wind vector at height z, given a gust sample (y is up). */
   at(z, g = this.gust()) {
     const m = this.mean(z), s = Math.min(1, m / Math.max(this.mean(ZREF), 1e-6)), d = this.dir;
     const u = m + g.u * s, v = g.v * s;
-    return { x: d.x * u - d.z * v, z: d.z * u + d.x * v };
+    return { x: d.x * u - d.z * v, y: (g.w ?? 0) * s * Math.min(1, z / ZREF), z: d.z * u + d.x * v };
   }
 }

@@ -1,54 +1,148 @@
-// Patches shared by every material: Beer-Lambert fog and wind-blown plants.
+// Shared by every material: light from the computed sky, Beer-Lambert air, wind, wetness and plants that bend.
 import * as THREE from 'three';
 
-// three.js "exp2" fog falls off as exp(-(bd)^2); real fog and rain follow exp(-bd).
-THREE.ShaderChunk.fog_fragment = /* glsl */`
-#ifdef USE_FOG
-  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, 1.0 - exp( - fogDensity * vFogDepth ) );
-#endif`;
-
+export const UNIT = 0.01; // scene light units per W/m2
 const N = 256, SPAN = 120; // seconds of gust history and future held in the texture
-const data = new Float32Array(N * 4);
-const tex = new THREE.DataTexture(data, N, 1, THREE.RGBAFormat, THREE.FloatType);
-tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
-const uniforms = { uGust: { value: tex }, uDir: { value: new THREE.Vector2(0, 1) }, uSpeed: { value: 1 }, uTime: { value: 0 } };
+const gusts = new Float32Array(N * 4), gustTex = new THREE.DataTexture(gusts, N, 1, THREE.RGBAFormat, THREE.FloatType);
+gustTex.magFilter = gustTex.minFilter = THREE.LinearFilter; gustTex.needsUpdate = true;
+const PUSHERS = 10;
+
+/** Values shared by all shaders. */
+export const U = {
+  uTime: { value: 0 }, uGust: { value: gustTex }, uDir: { value: new THREE.Vector2(0, 1) }, uSpeed: { value: 1 }, uSun: { value: new THREE.Vector3(0, 1, 0) },
+  uSH: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) }, uHorizon: { value: null }, uBeta: { value: 0 }, uClip: { value: 100 },
+  uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
+};
 
 /** Frozen turbulence: a gust at the post now reaches a plant s metres downwind s / U seconds later. */
 export function updateWind(wind, time) {
   const top = wind.mean(wind.h);
-  for (let i = 0; i < N; i++) {
-    const g = wind.gust((i / (N - 1) - 0.5) * SPAN);
-    data[i * 4] = top + g.u * 0.8; data[i * 4 + 1] = g.v * 0.8;
-  }
-  tex.needsUpdate = true;
-  uniforms.uDir.value.set(wind.dir.x, wind.dir.z);
-  uniforms.uSpeed.value = Math.max(wind.mean(1.4), 0.4);
-  uniforms.uTime.value = time;
+  for (let i = 0; i < N; i++) { const g = wind.gust((i / (N - 1) - 0.5) * SPAN); gusts[i * 4] = top + g.u * 0.8; gusts[i * 4 + 1] = g.v * 0.8; }
+  gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uSpeed.value = Math.max(wind.mean(1.4), 0.4); U.uTime.value = time % 1000;
 }
 
-/** Bends instanced plants by drag (speed squared), up to a limit, with leaf flutter. `give` = bend per (m/s)^2. */
-export function swayInWind(material, height, give) {
+/** Things that press plants aside: [{x, z, r, k}], nearest first. */
+export function updatePushers(list) { U.uPushN.value = Math.min(PUSHERS, list.length); U.uPush.value.forEach((v, i) => { const p = list[i]; p ? v.set(p.x, p.z, p.r, p.k) : v.set(0, 0, 0, 0); }); }
+
+/** Sky direction to map position: finer near the horizon. */
+export const SKY_UV = /* glsl */`
+  vec2 skyUV( vec3 d ) { float e = asin( clamp( d.y, -1.0, 1.0 ) ) / 1.5707963; return vec2( atan( d.z, d.x ) / 6.2831853 + 0.5, 0.5 + 0.5 * sign( e ) * sqrt( abs( e ) ) ); }`;
+
+const FRAG_PARS = /* glsl */`
+  uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime; uniform vec3 uSun; varying vec3 vRay;
+  ${SKY_UV}
+  vec3 toWorld( vec3 v ) { return ( vec4( v, 0.0 ) * viewMatrix ).xyz; }
+  /** Light arriving on a surface facing n from the whole sky and the ground (second-order spherical harmonics). */
+  vec3 skyIrradiance( vec3 n ) {
+    vec3 e = uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * n.x * n.y + uSH[5] * n.y * n.z + uSH[6] * ( 3.0 * n.z * n.z - 1.0 ) + uSH[7] * n.x * n.z + uSH[8] * ( n.x * n.x - n.y * n.y );
+    return max( e, vec3( 0.0 ) );
+  }
+  float occlusion = 1.0;`;
+const AMBIENT = THREE.ShaderChunk.lights_fragment_begin
+  .replace('vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', 'vec3 irradiance = skyIrradiance( toWorld( geometryNormal ) ) * occlusion;')
+  .replace('vec3 radiance = getIndirectLightRadiance( reflect( - geometryViewDir, radianceNormal ), radianceNormal, material.roughness );', `
+    #ifdef USE_ENVMAP
+      vec3 radiance = vec3( 0.0 );
+    #else
+      vec3 radiance = skyIrradiance( toWorld( reflect( - geometryViewDir, radianceNormal ) ) ) * RECIPROCAL_PI * occlusion;
+    #endif`)
+  .replace('SunLightShadow sunLightShadow;', '').replace('sunLightShadow = sunLightShadows[ i ];', '').replace('getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )', 'sunShade()');
+const MAPS = THREE.ShaderChunk.lights_fragment_maps.replace('irradiance += getIBLIrradiance( geometryNormal );', ''); // the sky already gives this
+if (!AMBIENT.includes('sunShade()') || !AMBIENT.includes('skyIrradiance( toWorld( geometryNormal ) )') || MAPS === THREE.ShaderChunk.lights_fragment_maps) console.warn('three.js lighting code changed: check scene/shading.js');
+
+// Sun shadow, near and far part. three.js looks this up in a loop for every pixel; working out the position in the shadow
+// map once per vertex gives the same result and takes a third of the time.
+const SUN = 'defined( USE_SHADOWMAP ) && NUM_SUN_LIGHT_SHADOWS > 0', SHADE_VERTEX_PARS = `#if ${SUN}\nuniform mat4 sunShadowMatrix[ 2 ]; varying vec4 vShadeNear; varying vec3 vShadeFar;\n#endif`;
+const shadeVertex = (leaf) => `#if ${SUN}
+  { vec3 away = normalize( transpose( mat3( viewMatrix ) ) * transformedNormal );${leaf ? ' if ( dot( away, uSun ) < 0.0 ) away = - away; // light shines through thin leaves' : ''}
+    vShadeNear = vec4( ( sunShadowMatrix[ 0 ] * vec4( worldPosition.xyz + away * 0.014, 1.0 ) ).xyz, - mvPosition.z ); vShadeFar = ( sunShadowMatrix[ 1 ] * vec4( worldPosition.xyz + away * 0.03, 1.0 ) ).xyz; }
+#endif`;
+const SHADE = /* glsl */`#if ${SUN}
+  uniform sampler2DShadow sunShadowMap[ 1 ]; uniform vec4 sunShadowCascade[ 2 ]; varying vec4 vShadeNear; varying vec3 vShadeFar;
+  float sunShade() {
+    float z = vShadeNear.w, far = 1.0; if ( z >= sunShadowCascade[ 1 ].y ) return 1.0;
+    if ( z > sunShadowCascade[ 0 ].z ) far = mix( texture( sunShadowMap[ 0 ], vShadeFar - vec3( 0.0, 0.0, 0.0004 ) ), 1.0, smoothstep( sunShadowCascade[ 1 ].z, sunShadowCascade[ 1 ].y, z ) );
+    if ( z >= sunShadowCascade[ 0 ].y ) return far;
+    float q = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) * 1.5708, k = 1.05 / float( textureSize( sunShadowMap[ 0 ], 0 ).y ); vec2 o = vec2( cos( q ), sin( q ) ) * k, w = vec2( - o.y, o.x ) * 0.6; o.x *= 0.5; w.x *= 0.5; // the map holds two squares side by side
+    vec3 p = vShadeNear.xyz - vec3( 0.0, 0.0, 0.0003 ); float near = ( texture( sunShadowMap[ 0 ], vec3( p.xy + o, p.z ) ) + texture( sunShadowMap[ 0 ], vec3( p.xy - o, p.z ) ) + texture( sunShadowMap[ 0 ], vec3( p.xy + w, p.z ) ) + texture( sunShadowMap[ 0 ], vec3( p.xy - w, p.z ) ) ) * 0.25;
+    return mix( near, far, smoothstep( sunShadowCascade[ 0 ].z, sunShadowCascade[ 0 ].y, z ) );
+  }
+#endif`;
+
+const edit = (source, list) => list.reduce((s, [at, code, how = 'after']) => {
+  const tag = at.startsWith('#') || at.includes(' ') ? at : `#include <${at}>`; if (!s.includes(tag)) throw new Error(`No ${tag} in the shader`);
+  return s.replace(tag, () => (how === 'after' ? `${tag}\n${code}` : how === 'before' ? `${code}\n${tag}` : code));
+}, source);
+
+/**
+ * Give a material the farm's light and air. `vertex` and `fragment` are lists of [place, code, 'after' | 'before' | 'replace'].
+ * `move` is vertex code that must also shape the shadow; use shadowOf() for that. Vertex code works in world metres
+ * when the mesh sits at the origin.
+ */
+export function lit(material, { key = '', pars = '', move = [], vertex = [], fragPars = '', fragment = [], uniforms = {}, leaf = 0, air = true } = {}) {
+  material.fog = false; const all = { ...U, ...uniforms };
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D uGust; uniform vec2 uDir; uniform float uSpeed; uniform float uTime;`)
-      .replace('#include <project_vertex>', THREE.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;', `
-        #ifdef USE_INSTANCING
-        {
-          vec2 at = instanceMatrix[3].xz;
-          vec2 g = texture2D( uGust, vec2( 0.5 - dot( at, uDir ) / uSpeed / ${SPAN.toFixed(1)}, 0.5 ) ).xy;
-          float up = clamp( transformed.y / ${height.toFixed(2)}, 0.0, 1.2 );
-          vec2 q = ( uDir * g.x + vec2( -uDir.y, uDir.x ) * g.y ) * length( g );
-          vec2 bend = q * ${give.toFixed(5)}; bend /= 1.0 + length( bend ) * 1.6;
-          float phase = dot( at, vec2( 12.9, 78.2 ) ) + transformed.x * 9.0 + transformed.z * 7.0;
-          float flutter = sin( uTime * 13.0 + phase ) * min( length( g ) * 0.0035, 0.03 );
-          mvPosition.xz += bend * up * up * ${height.toFixed(2)};
-          mvPosition.y -= dot( bend, bend ) * 0.5 * up * up * ${height.toFixed(2)};
-          mvPosition.xyz += vec3( 0.4, 1.0, 0.4 ) * flutter * up;
+    Object.assign(shader.uniforms, all);
+    shader.vertexShader = edit(shader.vertexShader, [['common', `varying vec3 vRay; uniform vec3 uSun; ${WIND}\n${pars}`], ...move, ...vertex,
+['shadowmap_pars_vertex', SHADE_VERTEX_PARS, 'replace'], ['shadowmap_vertex', shadeVertex(leaf), 'replace'], ['fog_vertex', 'vRay = transpose( mat3( viewMatrix ) ) * mvPosition.xyz;']]);
+    shader.fragmentShader = edit(shader.fragmentShader, [['common', `${FRAG_PARS}\n${fragPars}`], ['shadowmap_pars_fragment', SHADE, 'replace'], ['lights_fragment_begin', AMBIENT, 'replace'], ['lights_fragment_maps', MAPS, 'replace'],
+      ...(leaf ? [['lights_physical_pars_fragment', /* glsl */`
+        void RE_Leaf( const in IncidentLight l, const in vec3 p, const in vec3 n, const in vec3 v, const in vec3 c, const in PhysicalMaterial m, inout ReflectedLight r ) {
+          RE_Direct_Physical( l, p, n, v, c, m, r );
+          r.directDiffuse += saturate( - dot( n, l.direction ) ) * l.color * m.diffuseColor * vec3( 1.0, 1.15, 0.4 ) * ${(leaf * 0.3183).toFixed(4)};
         }
-        #endif
-        mvPosition = modelViewMatrix * mvPosition;`));
+        #undef RE_Direct
+        #define RE_Direct RE_Leaf`]] : []),
+      ...fragment, ['opaque_fragment', `gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( uClip ) );${air ? `
+        { float far = length( vRay ); vec3 d = vRay / far; d.y = max( d.y, 0.012 ); // what the air between here and the eye takes away, and adds
+          gl_FragColor.rgb = mix( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb, gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);
   };
-  return material;
+  material.customProgramCacheKey = () => `lit|${key}|${leaf}|${air}`;
+  material.userData.shape = { key, pars, move, uniforms }; return material;
+}
+
+/** Shadow material with the same movement as the visible one. */
+export function shadowOf(material) {
+  const { key, pars, move, uniforms } = material.userData.shape, m = new THREE.MeshDepthMaterial({ side: material.side });
+  m.onBeforeCompile = (shader) => { Object.assign(shader.uniforms, U, uniforms); shader.vertexShader = edit(shader.vertexShader, [['common', `uniform vec3 uSun; ${WIND}\n${pars}`], ...move.filter(([at]) => at !== 'beginnormal_vertex')]); };
+  m.customProgramCacheKey = () => `shadow|${key}`; return m;
+}
+
+const WIND = /* glsl */`
+  uniform sampler2D uGust; uniform vec2 uDir; uniform float uSpeed, uTime; uniform vec4 uPush[ ${PUSHERS} ]; uniform int uPushN;
+  vec2 windAt( vec2 at ) { return texture2D( uGust, vec2( 0.5 - dot( at, uDir ) / uSpeed / ${SPAN.toFixed(1)}, 0.5 ) ).xy; }
+  vec2 gustVector( vec2 g ) { return uDir * g.x + vec2( - uDir.y, uDir.x ) * g.y; }`;
+
+/**
+ * Plants, one instance each: iA = x, y, z, turn; iB = size, tint, seed, height; iC = eaten, trodden flat, and which way.
+ * Geometry gives leaf = (order from bottom 0 to top 1, distance along the leaf, flutter, phase) and root = where the leaf joins.
+ * `give`: bend per (m/s)^2. Drag grows with speed squared; plants streamline, so the bend levels off.
+ */
+export function plantShape({ height, give, eaten = false, push = false, flutter = 1 }) {
+  return {
+    pars: /* glsl */`
+      attribute vec4 iA; attribute vec4 iB; attribute vec4 leaf; attribute vec3 root; ${eaten ? 'attribute vec4 iC;' : ''} varying vec4 vPlant; varying vec4 vLeaf;
+      mat3 plantTurn;
+      vec3 turnTo( vec3 v, vec2 way, float a ) { vec3 k = vec3( way.y, 0.0, - way.x ); return v * cos( a ) + cross( k, v ) * sin( a ) + k * dot( k, v ) * ( 1.0 - cos( a ) ); }${push ? /* glsl */`
+      /** Which way passing legs and bodies tip this plant over, and how far. */
+      vec3 tipped() { vec2 way = vec2( 0.0 ); for ( int i = 0; i < uPushN; i ++ ) { vec4 b = uPush[ i ]; vec2 d = iA.xz - b.xy; float l = length( d ); way += d / max( l, 0.05 ) * ( 1.0 - smoothstep( b.z * 0.4, b.z + 0.12, l ) ) * b.w; } float k = length( way ); return vec3( way / max( k, 0.001 ), min( k, 1.0 ) * 0.95 * ( 1.0 - iC.y ) ); }` : ''}`,
+    normal: ['beginnormal_vertex', /* glsl */`
+      { float c = cos( iA.w ), s = sin( iA.w ); plantTurn = mat3( c, 0.0, - s, 0.0, 1.0, 0.0, s, 0.0, c ); objectNormal = plantTurn * objectNormal; ${eaten ? 'if ( iC.y > 0.001 ) objectNormal = turnTo( objectNormal, iC.zw, iC.y * 1.35 );' : ''}${push ? ' vec3 tp = tipped(); if ( tp.z > 0.01 ) objectNormal = turnTo( objectNormal, tp.xy, tp.z );' : ''} }`],
+    move: ['begin_vertex', /* glsl */`
+      {
+        float c = cos( iA.w ), s = sin( iA.w ); mat3 rot = mat3( c, 0.0, - s, 0.0, 1.0, 0.0, s, 0.0, c ); vec3 p = transformed; float full = ${height.toFixed(3)};
+        ${eaten ? /* glsl */`
+          float gone = clamp( ( iC.x * 1.3 - ( 1.0 - leaf.x ) ) / 0.3, 0.0, 1.0 );
+          if ( gone > 0.0 ) { float cut = 1.0 - gone + ( gone < 1.0 ? 0.13 * sin( leaf.w * 9.0 + position.x * 90.0 + position.z * 70.0 ) * step( 0.05, gone ) : 0.0 ); if ( leaf.y > cut ) p = root + ( p - root ) * max( cut, 0.0 ) / max( leaf.y, 0.001 ); }` : ''}
+        p = rot * p * iB.x;
+        vec2 g = windAt( iA.xz ), q = gustVector( g ) * length( g ) * ${give.toFixed(5)}; q /= 1.0 + length( q ) * 1.6;
+        float up = clamp( p.y / full, 0.0, 1.25 ), beat = length( g ), ph = iB.z * 40.0 + leaf.w * 6.28;
+        vec3 shift = vec3( q.x, - dot( q, q ) * 0.5, q.y ) * up * up * full;
+        shift += vec3( 0.35, 1.0, 0.35 ) * sin( uTime * ( 7.0 + 5.0 * fract( leaf.w * 7.3 ) ) + ph ) * min( beat * 0.0045, 0.035 ) * leaf.z * ${flutter.toFixed(2)};
+        ${eaten ? /* glsl */`if ( iC.y > 0.001 ) { p = turnTo( p, iC.zw, iC.y * 1.35 ); shift *= 1.0 - 0.8 * iC.y; p.y = max( p.y, 0.012 + 0.03 * leaf.x ); }` : ''}
+        ${push ? 'vec3 tp = tipped(); if ( tp.z > 0.01 ) p = turnTo( p, tp.xy, tp.z );' : ''}
+        p += shift; vec3 w = vec3( iA.x, iA.y, iA.z ) + p;
+        vPlant = iB; vLeaf = leaf; transformed = w;
+      }`],
+  };
 }
