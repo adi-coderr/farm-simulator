@@ -35,6 +35,20 @@ export function nearestEdge(x, z, corner = 1) {
   return side * L + keep([u, w, L - u, L - w][side]);
 }
 
+/**
+ * Rain water standing in the field, from its mean depth over the whole field in metres. It lies in the furrows only:
+ * `share` of the ground is under water, `deep` is the depth in the middle of a furrow and `level` the height of its surface.
+ */
+export function standing(mean) {
+  if (mean <= 0) return { share: 0, deep: 0, level: -0.35 * RIDGE };
+  const want = (2 * Math.PI * mean) / RIDGE; let deep = RIDGE / 2 + mean, share = 1; // over the crests
+  if (want < Math.PI) { // sin a - a cos a is the area under water in a cosine furrow, wet from -a to a
+    let lo = 0, hi = Math.PI; for (let i = 0; i < 32; i++) { const a = (lo + hi) / 2; if (Math.sin(a) - a * Math.cos(a) < want) lo = a; else hi = a; }
+    share = lo / Math.PI; deep = (RIDGE * (1 - Math.cos(lo))) / 2;
+  }
+  return { share, deep, level: deep - 0.35 * RIDGE };
+}
+
 /** Metres outside the field's edge; negative inside it. */
 export const outside = (x, z) => Math.max(FIELD.x0 - x, x - FIELD.x0 - FIELD.size, FIELD.z0 - z, z - FIELD.z0 - FIELD.size);
 

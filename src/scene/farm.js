@@ -2,7 +2,7 @@
 // trees, a farmhouse, drip pipes, water in the furrows and hoofprints. Heights come from physics/land.js.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FIELD, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth } from '../physics/land.js';
+import { FIELD, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth, standing } from '../physics/land.js';
 import { U, lit, plantShape } from './shading.js';
 import { Planting, casts, cropPlant, grassTuft, leafMaterial, maizePlant, palm, random, tree, haystack } from './plants.js';
 
@@ -198,8 +198,7 @@ export class Farm {
     for (const i of crop.changed) this.easing.add(i); crop.changed.clear();
     if (this.easing.size) { const s = this.crop.state, k = 1 - Math.exp(-dt * 7); for (const i of this.easing) { const j = i * 4, a = crop.eaten[i] - s[j], b = crop.flat[i] - s[j + 1]; s[j] += a * k; s[j + 1] += b * k; s[j + 2] = crop.fx[i]; s[j + 3] = crop.fz[i]; if (Math.abs(a) + Math.abs(b) < 0.004) { s[j] = crop.eaten[i]; s[j + 1] = crop.flat[i]; this.easing.delete(i); } } this.crop.moved = true; }
     for (const p of this.plantings) p.update(camera);
-    // Water gathers in the bottom of a cosine furrow; near the bottom that is a parabola, so area = 4/3 (ROW/pi) level^1.5 / sqrt(RIDGE)
-    this.water.visible = soil.pond > 0.0004; this.level.value = -0.35 * RIDGE + Math.pow(soil.pond * 0.75 * Math.PI * Math.sqrt(RIDGE), 2 / 3); if (envMap && this.waterMaterial.envMap !== envMap) { const first = !this.waterMaterial.envMap; this.waterMaterial.envMap = envMap; if (first) this.waterMaterial.needsUpdate = true; } this.waterMaterial.envMapIntensity = env;
+    this.water.visible = soil.pond > 0.0004; this.level.value = standing(soil.pond).level; if (envMap && this.waterMaterial.envMap !== envMap) { const first = !this.waterMaterial.envMap; this.waterMaterial.envMap = envMap; if (first) this.waterMaterial.needsUpdate = true; } this.waterMaterial.envMapIntensity = env;
     if (this.printed !== herd.steps) {
       this.printed = herd.steps; const g = this.printMesh.geometry, A = g.attributes.pA, B = g.attributes.pB, list = herd.prints, y = (x, z) => groundHeight(x, z, this.spot); g.instanceCount = Math.min(720, list.length); this.printMesh.visible = g.instanceCount > 0;
       list.slice(-720).forEach((p, i) => { const e = Math.max(p.r, 0.03), h = y(p.x, p.z); A.setXYZW(i, p.x, h, p.z, p.yaw); B.setXYZW(i, p.r, (p.round ? -1 : 1) * Math.max(p.depth, 0.002), (y(p.x + e, p.z) - y(p.x - e, p.z)) / (2 * e), (y(p.x, p.z + e) - y(p.x, p.z - e)) / (2 * e)); }); A.needsUpdate = B.needsUpdate = true;

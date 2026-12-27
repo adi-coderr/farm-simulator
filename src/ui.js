@@ -1,6 +1,6 @@
 import { SPECIES } from './animals/species.js';
 import { GUARD, POWER } from './config.js';
-import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt } from './physics/land.js';
+import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt, standing } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
 import { PRESETS } from './physics/world.js';
 
@@ -136,7 +136,7 @@ export function readings(world) {
   // An animal stands out until its contrast drops below about 5 percent
   const reach = Math.log(1 / 0.05) / world.beta, sight = world.lux < GUARD.darkLux ? 'Too dark for a picture' : world.lux < GUARD.brightLux ? 'Dim light, weak pictures' : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
   const [state, about] = guardSays(world); set('sight', state); set('sightNote', `${sight}, ${Math.round(world.contrastAt(10) * 100)}% of contrast left at 10\u00a0m`); set('guard', about);
-  set('water', `${(soil.pond * 1000).toFixed(1)} mm of water standing in the furrows, ${(soil.total.runoff * 1000).toFixed(0)} mm has run off`);
+  set('water', `${soil.pond > 0.0004 ? `Water stands ${(standing(soil.pond).deep * 100).toFixed(1)} cm deep in the furrows` : 'No water stands in the furrows'}. ${(soil.total.runoff * 1000).toFixed(0)} mm of rain has run off.`);
   animalsNow(world);
 }
 

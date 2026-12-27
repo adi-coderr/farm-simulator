@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PRODUCT as P } from '../config.js';
+import { standing } from '../physics/land.js';
 import { PIPE_BASE } from '../physics/post.js';
 import { DZ, LAYERS, saturation } from '../physics/soil.js';
 
@@ -73,7 +74,7 @@ export class Cutaway {
   update({ soil, post }) {
     const c = Math.cos(post.spot.yaw), s = Math.sin(post.spot.yaw), { x, z } = post.phi, px = x * c - z * s, pz = x * s + z * c, a = Math.hypot(px, pz); // lean, in the product's own axes
     const S = Array.from(soil.th, saturation), key = [...S.map((v) => Math.round(v * 150)), Math.round(soil.pond * 4000), Math.round(post.depth * 100), Math.round(px * 400), Math.round(pz * 400)].join(); if (key === this.key || !this.holder.clientWidth) return; this.key = key;
-    S.forEach((v, i) => { this.wet.image.data[i] = v; }); this.wet.needsUpdate = true; this.water.visible = soil.pond > 0.0004; this.water.position.y = 0.004 + soil.pond * 1.5;
+    S.forEach((v, i) => { this.wet.image.data[i] = v; }); this.wet.needsUpdate = true; this.water.visible = soil.pond > 0.0004; this.water.position.y = standing(soil.pond).level - 0.006; // the stand's level ground is 0 here
     const d = post.depth; this.lean.position.y = -d / 2; this.stand.position.y = d / 2; this.lean.quaternion.setFromAxisAngle(a > 1e-9 ? this.axis.set(px / a, 0, pz / a) : this.axis.set(1, 0, 0), a); for (const l of this.legs) { l.scale.y = P.stand.height + d; l.position.y = (P.stand.height - d) / 2; }
     for (const { cm, e } of this.marks) { const t = `${cm} cm deep: ${Math.round(saturation(soil.at(cm / 100 - 0.01)) * 100)}% wet`; if (e.textContent !== t) e.textContent = t; }
     this.renderer.render(this.scene, this.camera);

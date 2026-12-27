@@ -58,7 +58,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Wind | Logarithmic height profile, shelter behind the neighbours' tall maize, Kaimal gusts in which fast air comes down and slow air rises | `physics/wind.js` |
 | Wind force | Flat-plate force on the panel, drag on its frame and on the pipe; gusts smaller than the panel push it less (Vickery) | `physics/post.js` |
 | Standing, bending or falling | Bending pipe on yielding soil: it sways, stays bent if overloaded, works loose and falls | `physics/post.js` |
-| Soil water and strength | Richards equation for loam, puddles, run-off, FAO-56 evaporation; wet soil holds less | `physics/soil.js` |
+| Soil water and strength | Richards equation for loam, rain water standing in the furrows, Manning run-off, FAO-56 evaporation and drying; wet soil holds less | `physics/soil.js` |
 | Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/world.js` |
 | Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
@@ -66,6 +66,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 
 ## Simplifications
 
+- The soil has one moisture for each depth, the same under ridges and furrows. The slope and roughness of the furrows, and how much water the clods hold back, are estimates in `src/physics/soil.js`.
 - One soil type (loam) and one site (23° N, 78° E), both changeable in the code.
 - About one raindrop in 60 is drawn (fewer on phones). Sizes and speeds are realistic, and the soil gets the full rainfall.
 - Only the maize shelters the Fertobot. The trees and the farmhouse do not slow the wind.
