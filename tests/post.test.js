@@ -13,10 +13,18 @@ test('panel: wind-tunnel force coefficients, weaker than the endless-plate formu
   near(plateForce(1).cn, 1.17, 0.01); near(plateForce(Math.sin(20 * Math.PI / 180)).cn, 0.9, 0.01); near(plateForce(Math.sin(40 * Math.PI / 180)).cn, 1.45, 0.01); near(plateForce(0).cn, 0, 1e-9);
 });
 test('panel: steady wind force matches q A Cn worked by hand', () => {
-  const p = new Post(), w = { at: () => ({ x: 0, y: 0, z: -10 }) }; // steady 10 m/s from the south
-  for (let i = 0; i < 100; i++) p.step(0.02, w, null, 1.2, soil(0.2));
+  const p = new Post(), w = { speed: 0, gust: () => null, at: () => ({ x: 0, y: 0, z: -10 }) }; // steady 10 m/s from the south
+  for (let i = 0; i < 100; i++) p.step(0.02, w, 1.2, soil(0.2));
   const n = p.panelNormal, s = Math.abs(n.z), hand = 0.5 * 1.2 * 100 * 0.64 * 0.42 * plateForce(s).cn;
   near(Math.hypot(p.forces.panel.x, p.forces.panel.y, p.forces.panel.z), hand, hand * 0.02, 'N');
+});
+test('panel: wind along the glass still pulls on its frame', () => {
+  const p = new Post(), a = Post.heading({ x: 1, y: 0, z: 0 }), w = { speed: 0, gust: () => null, at: () => ({ x: a.x * 10, y: 0, z: a.z * 10 }) }; for (let i = 0; i < 50; i++) p.step(0.02, w, 1.2, soil(0.2));
+  near(p.forces.panel.x * a.x + p.forces.panel.z * a.z, 0.5 * 1.2 * 100 * 0.025 * 0.42, 0.03, 'N');
+});
+test('wind force does not depend on how many pictures a second are drawn', () => {
+  const peak = (fps) => { const p = new Post(), w = windy(15, 135), th = soil(0.22); let m = 0; for (let i = 0; i < 12 * fps; i++) { w.step(1 / fps); p.step(1 / fps, w, 1.12, th); m = Math.max(m, p.demand); } return m; };
+  const a = peak(30); near(peak(60), a, a * 0.02); near(peak(125), a, a * 0.02);
 });
 test('stand: deeper and drier holds better', () => {
   assert.ok(soilCapacity(soil(0.2), 0.35) > 2 * soilCapacity(soil(0.42), 0.35)); assert.ok(soilCapacity(soil(0.2), 0.35) > 3 * soilCapacity(soil(0.2), 0.15));
@@ -30,7 +38,7 @@ test('stands in still air; a shove moves the top a visible centimetre or two and
 });
 test('a free swing loses energy and never gains it', () => {
   const p = new Post(), w = still(), th = soil(0.22), E = () => { const c = p.bend; return 0.5 * BEND_K * (c.x ** 2 + c.z ** 2); };
-  p.top.x = 0.01; let peak = E(); for (let s = 0; s < 6; s++) { let m = 0; for (let i = 0; i < 25; i++) { p.step(0.01, w, w.gust(), 0, th); m = Math.max(m, E()); } assert.ok(m <= peak * 1.0001, `${m} after ${peak}`); peak = m; }
+  p.top.x = 0.01; let peak = E(); for (let s = 0; s < 6; s++) { let m = 0; for (let i = 0; i < 25; i++) { p.step(0.01, w, 0, th); m = Math.max(m, E()); } assert.ok(m <= peak * 1.0001, `${m} after ${peak}`); peak = m; }
   assert.ok(peak < 0.2 * 0.5 * BEND_K * 1e-4, 'mostly died away in 1.5 s');
 });
 test('survives a storm in firm soil, falls in soaked soil when shallow', () => {
@@ -39,7 +47,7 @@ test('survives a storm in firm soil, falls in soaked soil when shallow', () => {
   assert.ok(weak.fallen, `lean ${weak.lean}`); assert.ok(weak.lean < 1.8, 'comes to rest on the ground');
 });
 test('falls as fast as a free pendulum, a little slower for the soil', () => {
-  const p = new Post(), w = still(); p.depth = 0.1; p.phi.x = p.top.x = 0.6; let t = 0; while (p.lean < 1.25 && t < 5) { p.step(0.01, w, w.gust(), 1.2, soil(0.43)); t += 0.01; }
+  const p = new Post(), w = still(); p.depth = 0.1; p.phi.x = p.top.x = 0.6; let t = 0; while (p.lean < 1.25 && t < 5) { p.step(0.01, w, 1.2, soil(0.43)); t += 0.01; }
   let J = 0, mgh = 0; for (const [m, y] of MASSES) { J += m * (y + 0.05) ** 2; mgh += m * 9.81 * (y + 0.05); }
   let a = 0.6, v = 0, T = 0; while (a < 1.25) { v += (mgh / J) * Math.sin(a) * 1e-4; a += v * 1e-4; T += 1e-4; }
   assert.ok(t > T * 0.96 && t < T * 1.25, `${t} s against ${T} s`);

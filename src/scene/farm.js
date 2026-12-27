@@ -2,7 +2,7 @@
 // trees, a farmhouse, drip pipes, water in the furrows and hoofprints. Heights come from physics/land.js.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FIELD, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth } from '../physics/land.js';
+import { FIELD, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth } from '../physics/land.js';
 import { U, lit, plantShape } from './shading.js';
 import { Planting, casts, cropPlant, grassTuft, leafMaterial, maizePlant, palm, random, tree, haystack } from './plants.js';
 
@@ -98,16 +98,17 @@ export class Farm {
 
   #neighbours(fine) {
     // The same crop to the north, maize to the west; both ends of the field are framed by more crop
-    const o = -1.1 - PATH_WIDTH - 1.25, deep = fine ? 30 : 16, crop = [], maize = [], end = FIELD.x0 + FIELD.size + PATH_WIDTH + 1.25;
+    const [west, east] = MAIZE, o = west.x1, end = east.x0, deep = fine ? 30 : 16, crop = [], maize = [];
     for (let x = -8; x < 44; x += ROW) for (let z = o; z > o - deep; z -= 0.46) if (x > o + 1 || z < o) { if (x < o && z > o - 0.5) continue; crop.push({ x: x + (rnd() - 0.5) * 0.08, z: z + (rnd() - 0.5) * 0.14, size: 0.84 + rnd() * 0.36 }); }
-    for (let z = -4.6; z < 40; z += 0.7) for (let x = o; x > o - (fine ? 20 : 11); x -= 0.3) maize.push({ x: x + (rnd() - 0.5) * 0.08, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
-    for (let x = 0; x < 34; x += ROW) for (let z = end; z < end + 16; z += 0.46) crop.push({ x: x + (rnd() - 0.5) * 0.08, z, size: 0.84 + rnd() * 0.36 }); for (let z = -2; z < 34; z += 0.7) for (let x = end; x < end + 12; x += 0.32) maize.push({ x, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
+    for (let z = west.z0; z < west.z1; z += 0.7) for (let x = o; x > (fine ? west.x0 : o - 11); x -= 0.3) maize.push({ x: x + (rnd() - 0.5) * 0.08, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
+    for (let x = 0; x < 34; x += ROW) for (let z = end; z < end + 16; z += 0.46) crop.push({ x: x + (rnd() - 0.5) * 0.08, z, size: 0.84 + rnd() * 0.36 }); for (let z = east.z0; z < east.z1; z += 0.7) for (let x = end; x < east.x1; x += 0.32) maize.push({ x, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
     this.#plant(leafMaterial(this.tex, 'crop2', { height: 0.45, give: 0.009 }, { veins: false }), [{ shapes: this.shapes[1], to: 9 }, { shapes: this.shapes[2], to: 18 }, { shapes: this.shapes[3], to: 70 }], crop, { size: 0.6, tall: 0.5, shade: { near: this.shapes[2], far: this.shapes[3], to: 30 } });
     this.#plant(leafMaterial(this.tex, 'maize', { height: 1.8, give: 0.0045 }, { veins: false, rough: 0.55 }), [{ shapes: [1, 2, 3].map((s) => maizePlant(s, 1)), to: 9.5 }, { shapes: [1, 2].map((s) => maizePlant(s, 2)), to: 18 }, { shapes: [1, 2].map((s) => maizePlant(s, 3)), to: 80 }], maize, { size: 1.6, tall: 1.8, shade: { near: [maizePlant(1, 2)], far: [maizePlant(2, 3)], to: 34 } });
   }
 
   #grass(fine) {
     const spots = [], n = fine ? 9000 : 3500; for (let i = 0; i < n; i++) { const t = -7 + 46 * rnd() ** 1.5, north = rnd() < 0.5, u = rnd(), d = u < 0.72 ? PATH_WIDTH - 0.05 + rnd() * 1.25 : u < 0.88 ? 1.75 + (rnd() + rnd() - 1) * 0.42 : (rnd() - 0.2) * 0.35, p = -1.1 - d; if (t < p) continue; spots.push({ x: north ? t : p, z: north ? p : t, size: (u < 0.72 ? 0.8 + rnd() * 0.75 : 0.3 + rnd() * 0.4) }); }
+    const L = FIELD.size, o = FIELD.x0; for (let i = 0; i < n * 0.6; i++) { const t = o - 1 + (L + PATH_WIDTH + 1) * rnd(), south = rnd() < 0.5, u = rnd(), d = u < 0.8 ? PATH_WIDTH - 0.05 + rnd() * 1.25 : (rnd() - 0.2) * 0.35, p = o + L + d; if (t > p) continue; spots.push({ x: south ? t : p, z: south ? p : t, size: u < 0.8 ? 0.8 + rnd() * 0.75 : 0.3 + rnd() * 0.4 }); } // the far sides, more thinly
     this.#plant(leafMaterial(this.tex, 'grass', { height: 0.25, give: 0.012, flutter: 0.5 }, { veins: false, rough: 0.6, tint: '#d8d2a0' }), [{ shapes: [1, 2, 3].map((s) => grassTuft(s, 0)), to: 5 }, { shapes: [1, 2].map((s) => grassTuft(s, 1)), to: 30 }], spots, { size: 0.35, tall: 0.25, shade: { near: [grassTuft(1, 1)], to: 9 } });
   }
 

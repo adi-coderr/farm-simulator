@@ -5,7 +5,7 @@ import { SPECIES } from '../animals/species.js';
 import { GUARD, PRODUCT } from '../config.js';
 import { G } from './air.js';
 import { PLANT_KG } from './crop.js';
-import { FIELD, groundHeight, outside } from './land.js';
+import { FIELD, edgeAt, groundHeight, outside } from './land.js';
 import { saturation, strength } from './soil.js';
 
 const TAU = 2 * Math.PI, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = (a) => a - TAU * Math.round(a / TAU);
@@ -94,27 +94,36 @@ export class Animal {
   }
 }
 
-export const HERD_MAX = 8;
+export const HERD_MAX = 8, GATE = 4.3, LANE = 1.7; // LANE: metres outside the field, in the middle of the cart path
 
 export class Herd {
-  constructor(crop, rnd = Math.random) { this.crop = crop; this.rnd = rnd; this.list = []; this.prints = []; this.steps = 0; }
+  /** `gate`: where animals walk in, in metres clockwise round the field from its north-west corner. */
+  constructor(crop, rnd = Math.random) { this.crop = crop; this.rnd = rnd; this.list = []; this.prints = []; this.steps = 0; this.gate = GATE; }
 
   get full() { return this.list.length >= HERD_MAX; }
-  /** Bring in one animal: along the path, then into the crop in front of the Fertobot, clear of the others. */
+  /** Bring in one animal: along the path to the gate, then into the crop there, clear of the others and of the Fertobot. */
   add(key) {
-    if (this.full) return null; const sp = SPECIES[key], r = this.rnd; let goal, best = -Infinity;
-    for (let i = 0; i < 8; i++) {
-      const bearing = FACING + (r() - 0.5) * (0.5 + 0.08 * this.list.length), far = (sp.trunk ? 5 : 3.4) + r() * (1.6 + 0.4 * this.list.length), p = { x: Math.sin(bearing) * far, z: Math.cos(bearing) * far };
-      const room = Math.min(...this.list.map((b) => Math.hypot(p.x - b.zone.x, p.z - b.zone.z) - (sp.girth + b.sp.girth) * 2), 9); if (room > best) { best = room; goal = p; }
+    if (this.full) return null; const sp = SPECIES[key], r = this.rnd, n = this.list.length, g = edgeAt(this.gate), { round, into } = g, clear = sp.trunk ? 5 : 3.4, beside = 1 + 1.7 * sp.girth /* room to pass the Fertobot at the corner */, far = FIELD.x0 + FIELD.size - 1.5; let goal, best = -Infinity;
+    for (let i = 0; i < 12; i++) {
+      const deep = (sp.trunk ? 4.4 : 3.4) + r() * (1.2 + 0.4 * n), along = (r() - 0.5) * (0.8 + 1.3 * n), p = { x: g.x + into.x * deep + round.x * along, z: g.z + into.z * deep + round.z * along }, d = Math.hypot(p.x, p.z);
+      if (d < clear) { const way = Math.atan2(p.x, p.z), a = FACING + clamp(wrap(way - FACING), -0.6, 0.6); p.x = Math.sin(a) * clear; p.z = Math.cos(a) * clear; } // not on top of the Fertobot
+      if (g.side === 0) p.x = Math.max(p.x, beside); if (g.side === 3) p.z = Math.max(p.z, beside);
+      p.x = clamp(p.x, FIELD.x0 + 1.5, far); p.z = clamp(p.z, FIELD.z0 + 1.5, far);
+      const room = Math.min(...this.list.map((q) => Math.hypot(p.x - q.zone.x, p.z - q.zone.z) - (sp.girth + q.sp.girth) * 2), 9); if (room > best) { best = room; goal = p; }
     }
-    const north = goal.x > goal.z, lane = FIELD.x0 - 1.7; let along = Math.max(goal.x, goal.z) + 7;
-    while (this.list.some((b) => b.north === north && Math.hypot(b.x - (north ? along : lane), b.z - (north ? lane : along)) < 2 * (sp.reach + b.sp.reach))) along += 1; // queue behind one that is still on the path
-    const a = new Animal(key, north ? along : lane, north ? lane : along, north ? -Math.PI / 2 : Math.PI, r); a.zone = goal; a.north = north; this.list.push(a); return a;
+    // It comes along the path from the side away from the Fertobot, or from the other side where the field ends
+    const level = (goal.x - g.x) * round.x + (goal.z - g.z) * round.z, start = { x: g.x + round.x * level - into.x * LANE, z: g.z + round.z * level - into.z * LANE };
+    let from = Math.sign(start.x * round.x + start.z * round.z) || 1; if ((from > 0 ? FIELD.size - g.u : g.u) - level * from < 5) from = -from;
+    const way = { x: -round.x * from, z: -round.z * from }; let back = 7; const at = () => ({ x: start.x - way.x * back, z: start.z - way.z * back });
+    while (back < 60 && this.list.some((q) => { const p = at(); return Math.hypot(q.x - p.x, q.z - p.z) < 2 * (sp.reach + q.sp.reach); })) back += 1; // queue behind one that is still on the path
+    const p = at(), a = new Animal(key, p.x, p.z, Math.atan2(way.x, way.z), r); a.zone = goal; a.way = way; a.into = into; this.list.push(a); return a;
   }
   sendAway() { for (const a of this.list) if (a.state !== 'flee') this.#leave(a, 'leave'); }
   #leave(a, how) {
-    const d = Math.max(a.distance, 0.5), e = { x: a.x / d, z: a.z / d }; // away from the Fertobot, toward the nearer edge
-    a.state = how; a.t = 0; a.plant = -1; a.headUp = 1; a.exit = a.x > a.z ? { x: a.x + 8 + e.x * 30, z: FIELD.z0 - 24 } : { x: FIELD.x0 - 24, z: a.z + 8 + e.z * 30 };
+    const d = Math.max(a.distance, 0.5), e = { x: a.x / d, z: a.z / d }; // away from the Fertobot, over the nearest edge that does not lead past it
+    const edges = [0, 1, 2, 3].map((side) => { const g = edgeAt(side * FIELD.size + 1), o = { x: -g.into.x, z: -g.into.z }, off = Math.max(0, (g.x - a.x) * o.x + (g.z - a.z) * o.z), past = Math.max(0, -(e.x * o.x + e.z * o.z)); return { o, g, off, cost: off + (d < 9 ? 5 * past : 0) }; });
+    const { o, g, off } = edges.reduce((p, q) => (q.cost < p.cost ? q : p)), turn = Math.sign(e.x * g.round.x + e.z * g.round.z) || 1, side = turn * (8 + 30 * Math.abs(e.x * g.round.x + e.z * g.round.z));
+    a.state = how; a.t = 0; a.plant = -1; a.headUp = 1; a.from = { x: a.x, z: a.z }; a.exit = { x: a.x + o.x * (off + 23) + g.round.x * side, z: a.z + o.z * (off + 23) + g.round.z * side };
     if (how === 'flee' && d < 5) a.exit = { x: a.x + e.x * 45, z: a.z + e.z * 45 };
   }
   /** A plant worth walking to: near, in reach, inside the zone, not claimed by another animal. */
@@ -152,7 +161,7 @@ export class Herd {
       if (inField) this.crop.tread(foot.x, foot.z, r + 0.13, clamp(a.sp.mass / 260, 0.18, 1), f.x, f.z);
       if (inField || foot.sink > 0.006) { this.prints.push({ x: foot.x, z: foot.z, yaw: a.heading, r, depth: foot.sink, round: !!a.sp.trunk }); if (this.prints.length > 700) this.prints.splice(0, 100); }
     });
-    this.list = this.list.filter((a) => !((a.state === 'flee' || a.state === 'leave') && (a.distance > 46 || a.t > 40)));
+    this.list = this.list.filter((a) => !((a.state === 'flee' || a.state === 'leave') && (Math.hypot(a.x - a.from.x, a.z - a.from.z) > 42 || Math.hypot(a.x - a.exit.x, a.z - a.exit.z) < 4 || a.t > 40)));
   }
 
   #think(a, dt, world, grip) {
@@ -163,8 +172,8 @@ export class Herd {
       if (a.plant < 0) { this.#leave(a, 'leave'); return; }
       const px = c.x[a.plant], pz = c.z[a.plant], onPath = a.state === 'enter' && outside(a.x, a.z) > 0.2;
       // Walk the path until level with the goal, then turn into the field
-      const gap = a.north ? a.x - a.zone.x : a.z - a.zone.z, follow = onPath && gap > 1.6;
-      want = follow ? (a.north ? -Math.PI / 2 : Math.PI) : toward(px, pz);
+      const gap = (a.zone.x - a.x) * a.way.x + (a.zone.z - a.z) * a.way.z, follow = onPath && gap > 1.6;
+      want = follow ? Math.atan2(a.way.x, a.way.z) : toward(px, pz);
       const d = Math.hypot(px - a.x, pz - a.z), off = Math.abs(wrap(want - a.heading));
       speed = walkSpeed(a.hip, onPath ? 0.32 : 0.13) * (follow ? 1 : clamp((d - a.reach) / 0.5, 0, 1)) * (off > 1.1 ? 0.35 : 1);
       if (!follow) {

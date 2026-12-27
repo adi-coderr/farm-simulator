@@ -4,8 +4,9 @@ import { POWER, PRODUCT, SITE } from '../config.js';
 import { airDensity, betaFromRain, betaFromVisibility, satVapour } from './air.js';
 import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, planeOfArray, sunPosition } from './sun.js';
 import { Wind } from './wind.js';
+import { MAIZE } from './land.js';
 import { Soil, et0 } from './soil.js';
-import { PANEL_Y, Post } from './post.js';
+import { PANEL_Y, Post, SPREAD } from './post.js';
 import { Crop } from './crop.js';
 import { Herd } from './animals.js';
 import { Guard } from './guard.js';
@@ -28,9 +29,9 @@ export class World {
     this.target = { ...PRESETS.sun };   // what the controls ask for
     this.now = { ...PRESETS.sun };      // what the weather has eased to
     this.year = year; this.day = dayOfYear; this.hour = hour; this.timeScale = 60; this.cameraOn = false;
-    this.wind = new Wind(SITE.cropHeight, rnd); this.soil = new Soil(); this.post = new Post();
+    this.wind = new Wind(SITE.cropHeight, rnd, MAIZE); this.soil = new Soil(); this.post = new Post();
     this.crop = new Crop(); this.herd = new Herd(this.crop, rnd); this.guard = new Guard(rnd);
-    this.battery = 0.6 * POWER.batteryWh; this.solarW = 0;
+    this.battery = 0.6 * POWER.batteryWh; this.solarW = 0; this.windNow = 0;
     this.step(0);
   }
   step(dt) {
@@ -50,7 +51,7 @@ export class World {
     const rainy = Math.max(Math.min(fair, dew), fair - 3.5 * wet);
     this.temp = rainy + (Math.min(rainy, dew + 1.5) - rainy) * foggy;
     this.humidity = Math.max(Math.min(1, satVapour(dew) / satVapour(this.temp)), 0.93 * wet, foggy);
-    this.rho = airDensity(this.temp, this.humidity);
+    this.rho = airDensity(this.temp, this.humidity, 101325 * Math.exp(-SITE.altitudeM / 8400));
     this.fogBeta = Math.max(0, betaFromVisibility(n.visibility) - betaFromVisibility(25000)) * foggy; // haze is spread through the sky already
     this.beta = betaFromVisibility(n.visibility) + betaFromRain(n.rain);
 
@@ -62,9 +63,10 @@ export class World {
 
     // Wind, animals and post, in real time
     this.wind.set(n.wind, n.windFrom); this.wind.step(dt);
-    this.gust = this.wind.gust();
+    this.gust = this.wind.gust(); const air = this.wind.at(PANEL_Y, this.wind.gust(0, SPREAD));
+    this.windNow += (Math.hypot(air.x, air.z) - this.windNow) * (1 - Math.exp(-dt / 0.7)); // a wind meter needs most of a second to follow a gust
     this.herd.step(dt, this);
-    this.post.step(dt, this.wind, this.gust, this.rho, this.soil.th);
+    this.post.step(dt, this.wind, this.rho, this.soil.th);
     this.#crush();
 
     // Panel

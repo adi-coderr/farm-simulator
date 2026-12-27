@@ -36,7 +36,7 @@ export const GUARD = {
 };
 
 export const SITE = {
-  latitudeDeg: 23, longitudeDeg: 78, // central India (est.)
+  latitudeDeg: 23, longitudeDeg: 78, altitudeM: 450, // central India (est.)
   // Monthly climate, January to December: mean air temperature, half the day-night swing, dew point (est.)
   meanC: [18, 21, 26, 31, 34, 31, 27, 25.5, 26, 25, 21, 18],
   swingC: [7.5, 8, 8.5, 8.5, 7.5, 5, 3, 2.7, 4, 6.5, 7.5, 7.5],

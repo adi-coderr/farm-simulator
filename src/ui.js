@@ -1,5 +1,8 @@
 import { SPECIES } from './animals/species.js';
 import { GUARD, POWER } from './config.js';
+import { FACING } from './physics/animals.js';
+import { FIELD, MAIZE, edgeAt, nearestEdge } from './physics/land.js';
+import { PANEL_Y } from './physics/post.js';
 import { PRESETS } from './physics/world.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +30,25 @@ function bindAnimals(world, send) {
   }
   $('away').addEventListener('click', () => world.herd.sendAway()); $('regrow').addEventListener('click', () => world.crop.regrow());
   $('alarm').addEventListener('change', (e) => { world.guard.alarm = e.target.checked; });
+}
+
+/** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where animals walk in. */
+function bindMap(world) {
+  const { herd } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a) => `${(Math.sin(a) * GUARD.pirRange).toFixed(2)} ${(Math.cos(a) * GUARD.pirRange).toFixed(2)}`;
+  $('maize').innerHTML = MAIZE.map((m) => `<rect x="${m.x0}" y="${m.z0}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`).join(''); $('reach').setAttribute('d', `M0 0 ${rim(FACING - half)}A${GUARD.pirRange} ${GUARD.pirRange} 0 0 0 ${rim(FACING + half)}z`);
+  const show = () => {
+    const g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = Math.hypot(g.x, g.z), off = Math.atan2(eat.x, eat.z) - FACING, felt = Math.hypot(eat.x, eat.z) < GUARD.pirRange && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half;
+    $('gate').setAttribute('transform', `translate(${g.x - g.into.x * 7.5} ${g.z - g.into.z * 7.5}) rotate(${(Math.atan2(g.into.x, -g.into.z) * 180) / Math.PI})`);
+    const text = `${['North', 'East', 'South', 'West'][g.side]} side, ${far.toFixed(0)} m from the Fertobot`; map.setAttribute('aria-valuenow', herd.gate.toFixed(0)); map.setAttribute('aria-valuetext', text); set('gateAt', text);
+    set('gateNote', felt ? 'In reach of the motion sensor (the pale area).' : 'Out of reach of the motion sensor (the pale area).');
+  };
+  const pick = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse()); herd.gate = nearestEdge(p.x, p.y); show(); };
+  map.addEventListener('pointerdown', (e) => { map.setPointerCapture(e.pointerId); pick(e); }); map.addEventListener('pointermove', (e) => { if (map.hasPointerCapture(e.pointerId)) pick(e); });
+  map.addEventListener('keydown', (e) => {
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 8, PageDown: -8 }[e.key]; if (!by) return; e.preventDefault();
+    let s = (herd.gate + by + 4 * L) % (4 * L); const g = edgeAt(s); if (g.u < 1 || g.u > L - 1) s = (Math.round(s / L) * L + Math.sign(by) + 4 * L) % (4 * L); herd.gate = s; show(); // step round the corner
+  });
+  show();
 }
 
 export function bindControls(world, { push, send, forces }) {
@@ -58,7 +80,7 @@ export function bindControls(world, { push, send, forces }) {
     Object.assign(t, PRESETS[b.dataset.preset]); show(); press('[data-preset]', (x) => x === b);
   }));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { world.timeScale = +b.dataset.speed; press('[data-speed]', (x) => x === b); }));
-  bindAnimals(world, send); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
+  bindAnimals(world, send); bindMap(world); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
   $('reset').addEventListener('click', () => post.reset());
   $('dry').addEventListener('click', () => world.soil.reset());
   $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; });
@@ -81,8 +103,8 @@ export function readings(world) {
   set('holdNote', post.fallen ? 'The soil’s grip gave way. Set it upright, dig it deeper or let the soil dry.'
     : `Tipping force ${post.peak.toFixed(0)} of ${post.capacity.toFixed(0)} N·m the soil can hold${post.sway < 5e-5 ? '' : `. Top moves ${(post.sway * 1000).toFixed(post.sway < 0.01 ? 1 : 0)} mm`}`);
 
-  const u = wind.at(1.4, world.gust), kmh = Math.hypot(u.x, u.z) * 3.6;
-  set('windNow', `${kmh.toFixed(0)} km/h`); set('windNote', `Average ${(wind.mean(1.4) * 3.6).toFixed(0)} km/h, slowed by the crop`);
+  set('windNow', `${(world.windNow * 3.6).toFixed(0)} km/h`); set('windNote', `Average ${(wind.mean(PANEL_Y) * 3.6).toFixed(0)} km/h, ${wind.lee > 0.3 ? 'sheltered by the maize' : 'slowed by the crop'}`);
+  $('windArrow').setAttribute('transform', `translate(16 16) rotate(${(wind.fromDeg + 180).toFixed(0)})`); $('windArrow').style.opacity = now.wind < 0.1 ? 0.2 : 1;
 
   set('solar', `${world.solarW.toFixed(1)} W`); set('solarNote', sun.elevation > 0 ? `${Math.round(world.poa)} W/m² on the glass, cells ${Math.round(world.cellTemp)} °C` : 'No sunlight');
   const net = world.chargeW, full = world.battery >= POWER.batteryWh - 0.01, pct = Math.round((world.battery / POWER.batteryWh) * 100);
@@ -103,7 +125,8 @@ function guardSays({ guard, herd }) {
   const { recent } = guard, found = recent.filter(Boolean).length;
   if (guard.state === 'off') return ['No power', 'The battery is empty, so the Fertobot is off.'];
   if (guard.ringing) return ['Buzzer on', 'The buzzer is on for 5 seconds. Animals close enough to be startled run away.'];
-  if (guard.state === 'asleep') return ['Asleep', `The Fertobot sleeps until something warm moves within about ${GUARD.pirRange} m of its motion sensor.`];
+  const near = Math.min(...herd.list.filter((x) => x.state !== 'enter').map((x) => x.distance));
+  if (guard.state === 'asleep') return ['Asleep', `${near > GUARD.pirRange && near < 99 ? `The nearest animal is ${near.toFixed(0)} m away. ` : ''}The Fertobot sleeps until something warm moves within about ${GUARD.pirRange}\u00a0m of its motion sensor.`];
   if (guard.state !== 'watching') return ['Waking up', 'The motion sensor felt something warm move. The camera is starting.'];
   if (!best) return ['Watching', guard.beside ? 'The motion sensor feels an animal, but it is outside the camera’s view. The sensor covers 110°, the camera only 55°.' : 'The camera checks 4 photos a second. No animal found yet.'];
   if (!recent.slice(-4).some(Boolean)) return ['Not sure', `Perhaps ${a(best.name)}, but the AI must be 50% sure to act.${other.replace('The AI', 'It')}`];
@@ -115,6 +138,8 @@ function animalsNow({ herd, crop }) {
     const doing = herd.list.filter((x) => x.key === b.dataset.animal).map((x) => DOING[x.state]), n = doing.length, same = new Set(doing).size === 1, text = !n ? (herd.full ? 'Field is full' : 'Send in') : same ? (n > 1 ? `${n} ${doing[0]}` : cap(doing[0])) : `${n} in the field`;
     if (b.lastChild.textContent !== text) b.lastChild.textContent = text; b.classList.toggle('here', n > 0); b.disabled = herd.full;
   }
+  const dots = $('dots'); while (dots.childElementCount > herd.list.length) dots.lastChild.remove(); while (dots.childElementCount < herd.list.length) dots.append(document.createElementNS('http://www.w3.org/2000/svg', 'circle'));
+  herd.list.forEach((x, i) => { const c = dots.children[i]; c.setAttribute('cx', x.x.toFixed(1)); c.setAttribute('cy', x.z.toFixed(1)); c.setAttribute('r', x.sp.trunk ? 1.9 : 1.3); });
   const hurt = crop.damaged; set('eaten', crop.eatenKg > 0 || hurt ? `${weight(crop.eatenKg)} of crop eaten, ${hurt || 'no'} ${hurt === 1 ? 'plant' : 'plants'} badly damaged` : 'The crop is untouched');
   $('away').disabled = !herd.list.some((x) => x.state !== 'leave' && x.state !== 'flee'); $('regrow').disabled = !(crop.eatenKg > 0 || hurt); document.querySelector('[data-view=animals]').hidden = !herd.list.length;
 }

@@ -27,7 +27,7 @@ export class Overlay {
   arrange(dt, eye, exposure) {
     const { post } = this.world;
     for (const [name, a] of Object.entries(this.arrows)) {
-      const F = post.forces[name]; a.F.lerp(v.set(F.x, F.y, F.z), 1 - Math.exp(-dt * 12)); const N = (a.N = a.F.length()); a.on = N > (a.on ? 0.7 : 1.2); a.g.visible = this.showForces && !eye && a.on; if (!a.g.visible) continue; // too weak to matter below about 1 N
+      const F = post.forces[name]; a.F.lerp(v.set(F.x, F.y, F.z), 1 - Math.exp(-dt * 5)); const N = (a.N = a.F.length()); a.on = N > (a.on ? 0.7 : 1.2); a.g.visible = this.showForces && !eye && a.on; if (!a.g.visible) continue; // too weak to matter below about 1 N
       const p = post.place({ x: 0, y: name === 'panel' ? PANEL_Y : post.forces.pipeY, z: 0 }), L = Math.max(0.05, N / 100); a.g.position.set(p.x, p.y, p.z); a.g.quaternion.setFromUnitVectors(UP, v.copy(a.F).normalize()); a.rod.scale.y = L; a.tip.position.y = L; a.at.copy(v).multiplyScalar(L + 0.1).add(a.g.position); a.m.color.setRGB(...RED.map((c) => c / exposure), THREE.LinearSRGBColorSpace);
     }
   }

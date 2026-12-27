@@ -4,7 +4,7 @@ import { near, seeded } from './helpers.js';
 import { SPECIES } from '../src/animals/species.js';
 import { buzzerLevel, dutyFactor, intakeRate, sinkDepth, strideLength, walkSpeed } from '../src/physics/animals.js';
 import { PLANT_KG } from '../src/physics/crop.js';
-import { outside } from '../src/physics/land.js';
+import { edgeAt, nearestEdge, outside } from '../src/physics/land.js';
 import { World } from '../src/physics/world.js';
 
 const make = (key, seed = 9, opts = {}) => { const w = new World({ rnd: seeded(seed), hour: 9, dayOfYear: 355, ...opts }); w.timeScale = 1; w.herd.add(key); return w; };
@@ -35,6 +35,17 @@ for (const key of Object.keys(SPECIES)) test(`${key}: walks in, eats at the righ
   let lost = 0; for (let i = 0; i < w.crop.count; i++) lost += w.crop.eaten[i] * PLANT_KG * w.crop.size[i];
   near(w.herd.list.reduce((s, a) => s + a.eatenKg, 0), lost, 1e-4, 'kg'); near(w.crop.eatenKg, lost, 1e-4, 'kg');
   assert.ok(w.post.lean < 0.02, 'post still stands');
+});
+test('field edge: every place is on it, points inward, and is found again from a tap', () => {
+  for (let s = 1; s < 136; s += 0.9) { const g = edgeAt(s); near(outside(g.x, g.z), 0, 1e-9); near(outside(g.x + g.into.x, g.z + g.into.z), -Math.min(1, g.u, 34 - g.u), 1e-9, `inward at ${s}`); if (g.u > 1 && g.u < 33) { near(nearestEdge(g.x - g.into.x * 3, g.z - g.into.z * 3), s, 1e-6); near(nearestEdge(g.x + g.into.x * 0.5, g.z + g.into.z * 0.5), s, 1e-6); } }
+});
+test('walks in where you choose on all four sides, keeps clear of the Fertobot, and goes away again', () => {
+  for (const [key, gate] of [['cow', 20], ['elephant', 2], ['goat', 50], ['boar', 85], ['chital', 101], ['elephant', 134]]) {
+    const w = new World({ rnd: seeded(5), hour: 9, dayOfYear: 355 }); w.timeScale = 1; w.herd.gate = gate; const a = w.herd.add(key), g = edgeAt(gate); let crossed = null, near0 = 9; assert.ok(outside(a.x, a.z) > 1, 'starts outside');
+    for (let i = 0; i < 1300; i++) { w.step(0.02); near0 = Math.min(near0, a.distance - a.sp.girth); if (!crossed && outside(a.x, a.z) < 0) crossed = Math.hypot(a.x - g.x, a.z - g.z); }
+    assert.ok(crossed < 2.6, `${key} came in ${crossed} m from the gate at ${gate}`); assert.ok(a.eatenKg > 0 || a.state === 'eat', `${key} eats`); assert.ok(near0 > 0.4, `${key} came ${near0} m from the post`); if (Math.hypot(g.x, g.z) > 12) assert.equal(w.guard.state, 'asleep', 'too far to wake the Fertobot');
+    w.herd.sendAway(); for (let i = 0; i < 2100 && w.herd.list.length; i++) w.step(0.02); assert.equal(w.herd.list.length, 0, `${key} leaves`);
+  }
 });
 test('sent away, every animal leaves the field', () => {
   const w = make('goat'); for (let i = 0; i < 1000; i++) w.step(0.02); w.herd.sendAway(); for (let i = 0; i < 2600; i++) w.step(0.02); assert.equal(w.herd.list.length, 0);

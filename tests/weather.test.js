@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { near, seeded, windy } from './helpers.js';
 import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition, twilight } from '../src/physics/sun.js';
 import { terminalVelocity, betaFromVisibility, airDensity, sampleDrop, mpLambda } from '../src/physics/air.js';
+import { MAIZE } from '../src/physics/land.js';
+import { Wind } from '../src/physics/wind.js';
 import { Soil, LOAM, strength, et0 } from '../src/physics/soil.js';
 
 test('sun: height at noon and day length', () => {
@@ -35,12 +37,20 @@ test('raindrops: published fall speeds, and the drops add up to the stated rain'
 test('air density and Koschmieder visibility', () => {
   near(airDensity(15, 0), 1.225, 0.002); near(Math.exp(-betaFromVisibility(60) * 60), 0.02, 1e-4);
 });
-test('wind: log profile, gust strength in all three directions', () => {
+test('wind: slower near the ground by the log law, and blowing the right way', () => {
   const w = windy(10, 0, 3); near(w.mean(10), 10, 1e-9); assert.ok(w.mean(1.4) < 7 && w.mean(1.4) > 4.5);
-  const s = [0, 0, 0]; let n = 0; for (let t = 0; t < 4000; t += 0.5) { const g = w.gust(t); s[0] += g.u ** 2; s[1] += g.v ** 2; s[2] += g.w ** 2; n++; }
-  const [u, v, up] = s.map((x) => Math.sqrt(x / n) / w.mean(1.4));
-  assert.ok(u > 0.2 && u < 0.35, `along ${u}`); assert.ok(v < u && up < v && up > 0.05, `across ${v}, up ${up}`);
-  near(w.dir.z, 1, 1e-9, 'north wind blows south');
+  near(w.dir.z, 1, 1e-9, 'north wind blows south'); w.set(10, 270); near(w.dir.x, 1, 1e-9, 'west wind blows east');
+});
+test('wind: gusts have the published strength in all three directions, and fast air comes down', () => {
+  const s = [0, 0, 0, 0, 0]; let n = 0; for (let k = 1; k < 9; k++) { const w = windy(10, 0, k * 31); for (let x = 0; x < 40000; x += 1.93) { const g = w.gust(x), h = w.gust(x, 0.5); s[0] += g.u ** 2; s[1] += g.v ** 2; s[2] += g.w ** 2; s[3] -= g.u * g.w; s[4] += h.w ** 2; n++; } }
+  near(Math.sqrt(s[0] / n), 2.18, 0.12, 'along'); near(Math.sqrt(s[1] / n), 1.6, 0.12, 'across'); near(Math.sqrt(s[2] / n), 1.2, 0.12, 'up and down'); near(s[3] / n, 1, 0.12, 'downward pull on the crop, as the log law needs');
+  assert.ok(s[4] < s[2] * 0.75, 'a wide panel feels less of the small gusts');
+  const w = windy(10); assert.ok(w.stir(0.45) > 0.75 * w.uStar && w.stir(0.1) < 0.4 * w.uStar, 'gusts reach down to the leaves and fade among them');
+});
+test('wind: maize to the west shelters the Fertobot, the open north side does not', () => {
+  const w = new Wind(0.45, seeded(3), MAIZE), at = (from) => { w.set(10, from); return w.mean(1.5); }, open = windy(10).mean(1.5);
+  near(at(0), open, open * 0.01, 'north'); assert.ok(at(135) > 0.9 * open, 'south-east, across the field'); assert.ok(at(270) > 0.35 * open && at(270) < 0.6 * open, `west ${at(270)} of ${open}`);
+  for (let d = 0; d < 360; d += 5) assert.ok(Math.abs(at(d) - at(d + 5)) < 0.12 * open, `no jump near ${d}`); near(w.mean(10), 10, 0.01, 'none of this at 10 m');
 });
 test('soil: water is conserved through a storm and a dry spell', () => {
   const s = new Soil(0.2), before = s.stored;

@@ -1,24 +1,25 @@
 // Shared by every material: light from the computed sky, Beer-Lambert air, wind, wetness and plants that bend.
 import * as THREE from 'three';
+import { MAIZE } from '../physics/land.js';
 
 export const UNIT = 0.01; // scene light units per W/m2
-const N = 256, SPAN = 120; // seconds of gust history and future held in the texture
+const N = 320, SPAN = 160, PLANT = 0.5; // metres of air along the wind held in the texture; a plant does not feel gusts smaller than itself
 const gusts = new Float32Array(N * 4), gustTex = new THREE.DataTexture(gusts, N, 1, THREE.RGBAFormat, THREE.FloatType);
 gustTex.magFilter = gustTex.minFilter = THREE.LinearFilter; gustTex.needsUpdate = true;
 const PUSHERS = 10;
 
 /** Values shared by all shaders. */
 export const U = {
-  uTime: { value: 0 }, uGust: { value: gustTex }, uDir: { value: new THREE.Vector2(0, 1) }, uSpeed: { value: 1 }, uSun: { value: new THREE.Vector3(0, 1, 0) },
+  uTime: { value: 0 }, uGust: { value: gustTex }, uDir: { value: new THREE.Vector2(0, 1) }, uSun: { value: new THREE.Vector3(0, 1, 0) },
   uSH: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) }, uHorizon: { value: null }, uBeta: { value: 0 }, uClip: { value: 100 },
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
 };
 
-/** Frozen turbulence: a gust at the post now reaches a plant s metres downwind s / U seconds later. */
+/** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobot s / U seconds ago. */
 export function updateWind(wind, time) {
-  const top = wind.mean(wind.h);
-  for (let i = 0; i < N; i++) { const g = wind.gust((i / (N - 1) - 0.5) * SPAN); gusts[i * 4] = top + g.u * 0.8; gusts[i * 4 + 1] = g.v * 0.8; }
-  gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uSpeed.value = Math.max(wind.mean(1.4), 0.4); U.uTime.value = time % 1000;
+  const top = wind.U10 * wind.crop.mean(wind.h), stir = wind.U10 * wind.crop.gust(wind.h);
+  for (let i = 0; i < N; i++) { const g = wind.gust(((i + 0.5) / N - 0.5) * SPAN, PLANT); gusts[i * 4] = top + g.u * stir; gusts[i * 4 + 1] = g.v * stir; }
+  gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uTime.value = time % 1000;
 }
 
 /** Things that press plants aside: [{x, z, r, k}], nearest first. */
@@ -108,9 +109,15 @@ export function shadowOf(material) {
   m.customProgramCacheKey = () => `shadow|${key}`; return m;
 }
 
+const box = (b) => `vec4( ${[b.x0, b.x1, b.z0, b.z1].map((q) => q.toFixed(2)).join(', ')} )`;
 const WIND = /* glsl */`
-  uniform sampler2D uGust; uniform vec2 uDir; uniform float uSpeed, uTime; uniform vec4 uPush[ ${PUSHERS} ]; uniform int uPushN;
-  vec2 windAt( vec2 at ) { return texture2D( uGust, vec2( 0.5 - dot( at, uDir ) / uSpeed / ${SPAN.toFixed(1)}, 0.5 ) ).xy; }
+  uniform sampler2D uGust; uniform vec2 uDir; uniform float uTime; uniform vec4 uPush[ ${PUSHERS} ]; uniform int uPushN;
+  /** Share of the wind left at a plant by maize standing upwind of it. */
+  float past( vec2 at, vec4 b ) {
+    vec2 k = - uDir + 1e-4, a = ( b.xz - at ) / k, c = ( b.yw - at ) / k, lo = min( a, c ), hi = max( a, c ); float near = max( lo.x, lo.y ), hit = smoothstep( -3.0, 3.0, min( hi.x, hi.y ) - near ) * step( 0.0, near );
+    return 1.0 - 0.6 * hit * exp( - near / ${(15 * MAIZE[0].h).toFixed(1)} );
+  }
+  vec2 windAt( vec2 at ) { return texture2D( uGust, vec2( 0.5 - dot( at, uDir ) / ${SPAN.toFixed(1)}, 0.5 ) ).xy * past( at, ${box(MAIZE[0])} ) * past( at, ${box(MAIZE[1])} ); }
   vec2 gustVector( vec2 g ) { return uDir * g.x + vec2( - uDir.y, uDir.x ) * g.y; }`;
 
 /**

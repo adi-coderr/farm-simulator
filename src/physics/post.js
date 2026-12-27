@@ -54,6 +54,8 @@ export function plateForce(sinA) {
   const a = (Math.asin(Math.min(1, Math.abs(sinA))) / DEG) / 10, i = Math.min(8, Math.floor(a)), t = a - i;
   return { cn: PLATE[i][0] + (PLATE[i + 1][0] - PLATE[i][0]) * t, ahead: PLATE[i][1] + (PLATE[i + 1][1] - PLATE[i][1]) * t };
 }
+const EDGE_CD = 1; // square front edge of the panel's frame, for the part of the wind that runs along the glass
+export const SPREAD = Math.sqrt(P.panel.width * P.panel.depth); // gusts much smaller than this do not push the panel as one
 const CYLINDER_CD = 1.2 * 0.7; // smooth cylinder, less the air that slips past the ends of one only 10 widths long
 const ARM_AREA = 0.0126, STAND_AREA = 0.046;
 
@@ -105,11 +107,12 @@ export class Post {
   /** Shove: N newtons at most, over 0.3 s, at a height, along a horizontal unit direction. */
   shove(N, height, dir) { this.push = { N, height, dir, t: 0 }; }
 
-  step(dt, wind, gust, rho, soilTheta) {
+  /** `wind` has moved on by dt already, so each small step looks back at the air that was passing then. */
+  step(dt, wind, rho, soilTheta) {
     this.capacity = soilCapacity(soilTheta, this.depth);
     this.acc = Math.min(this.acc + dt, 0.05);
-    let most = 0;
-    while (this.acc >= DT) { this.acc -= DT; this.#sub(wind, gust, rho); most = Math.max(most, this.demand); }
+    let most = 0, gust = null, n = 0;
+    while (this.acc >= DT) { this.acc -= DT; if (n++ % 4 === 0) gust = wind.gust(-wind.speed * this.acc, SPREAD); this.#sub(wind, gust, rho); most = Math.max(most, this.demand); }
     this.peak = Math.max(most, this.peak * Math.exp(-dt / 4));
     const at = this.place(v(0, PANEL_Y, 0));
     this.sway = Math.max(Math.hypot(at.x, at.z), this.sway * Math.exp(-dt / 1.5));
@@ -127,10 +130,10 @@ export class Post {
     const airAt = (y) => {
       const up = y >= HINGE, r = up ? turn(this.top, v(0, y - HINGE, 0)) : turn(this.phi, v(0, y + below, 0));
       const u = cross(up ? w2 : w1, r), a = wind.at(Math.max(0, (up ? arm1.y + r.y : r.y) - below), gust);
-      return v(a.x - u.x - (up ? vHinge.x : 0), (a.y ?? 0) - u.y - (up ? vHinge.y : 0), a.z - u.z - (up ? vHinge.z : 0));
+      return v(a.x - u.x - (up ? vHinge.x : 0), a.y - u.y - (up ? vHinge.y : 0), a.z - u.z - (up ? vHinge.z : 0));
     };
 
-    // Panel: pressure acts along its normal, ahead of centre toward the leading edge
+    // Panel: pressure acts along its normal, ahead of centre toward the leading edge. The frame's edge adds drag along the glass
     const n = this.panelNormal, c0 = turn(this.top, v(0, PANEL_Y - HINGE, 0)), w = airAt(PANEL_Y), W = len(w);
     let Fp = v(0, 0, 0);
     if (W > 0.01) {
@@ -138,9 +141,11 @@ export class Post {
       const F = 0.5 * rho * W * W * P.panel.width * P.panel.depth * cn * Math.sign(wn);
       Fp = v(n.x * F, n.y * F, n.z * F);
       const along = v(w.x - wn * n.x, w.y - wn * n.y, w.z - wn * n.z), L = len(along) || 1;
-      const side = turn(this.top, Post.heading(v(1, 0, 0))), s = Math.abs(dot(along, side)) / L; // edge-on length the wind meets
-      const e = (-ahead * (s * P.panel.width + Math.sqrt(1 - Math.min(1, s * s)) * P.panel.depth)) / L;
+      const side = turn(this.top, Post.heading(v(1, 0, 0))), s = Math.min(1, Math.abs(dot(along, side)) / L), t = Math.sqrt(1 - s * s); // edge-on length the wind meets
+      const e = (-ahead * (s * P.panel.width + t * P.panel.depth)) / L;
       high(v(c0.x + along.x * e, c0.y + along.y * e, c0.z + along.z * e), Fp);
+      const k = 0.5 * rho * EDGE_CD * P.panel.thickness * (s * P.panel.depth + t * P.panel.width) * L, Fe = v(along.x * k, along.y * k, along.z * k);
+      high(c0, Fe); Fp = v(Fp.x + Fe.x, Fp.y + Fe.y, Fp.z + Fe.z);
     }
     // Pipe, side arm and stand: drag of the wind that crosses them
     const axis = turn(this.top, v(0, 1, 0)), Fc = v(0, 0, 0); let my = 0, mf = 0;

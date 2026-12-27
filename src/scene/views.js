@@ -1,10 +1,11 @@
 // Where you look from: fixed views, one that walks along with an animal, and the Fertobot's own camera.
 import * as THREE from 'three';
 import { CAMERA_FOV } from '../physics/guard.js';
+import { outside } from '../physics/land.js';
 import { YAW } from '../physics/post.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, smooth = (t) => t * t * (3 - 2 * t), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), DEG = Math.PI / 180, gone = (a) => a.state === 'flee' || a.state === 'leave';
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), DEG = Math.PI / 180, gone = (a) => a.state === 'flee' || a.state === 'leave', FAR = 13; // metres from the Fertobot at which it no longer has to be in the picture
 const FRONT = V(Math.sin(YAW), 0, Math.cos(YAW)), SIDE = V(FRONT.z, 0, -FRONT.x), still = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Views {
@@ -25,7 +26,7 @@ export class Views {
     if (name === 'animals' && !animal) return; const cut = ['', 'eye'].includes(this.name) || name === 'eye';
     this.name = name; this.auto = true; this.empty = 0; this.orbit.enabled = name !== 'eye'; this.animal = null;
     if (name === 'animals') { this.#plan(animal); this.#aim(0); } else if (name !== 'eye') this.#fixed(name);
-    this.flight = null; if (!cut) this.#glide(); if (!this.flight && name !== 'eye') this.#jump(); this.onChange(name);
+    this.flight = null; if (!cut) this.#glide(clamp(this.camera.position.distanceTo(this.want.p) / 11, 1.3, 2.8)); if (!this.flight && name !== 'eye') this.#jump(); this.onChange(name);
   }
   #jump() { this.camera.position.copy(this.want.p); this.orbit.target.copy(this.want.t); }
   #glide(time = 1.3) { this.flight = still.matches ? null : { k: 0, time, p: this.camera.position.clone(), t: this.orbit.target.clone() }; }
@@ -43,14 +44,15 @@ export class Views {
     const e = [[half, wide], [half, -wide], [-half, wide], [-half, -wide]].map(([l, w]) => see(m.x + f.x * l + f.z * w, m.z + f.z * l - f.x * w)), left = Math.min(...e), right = Math.max(...e), post = see(0, 0), r = 0.36 / Math.hypot(c.x, c.z);
     return { to, gap: Math.max(post - r - right, left - post - r), lo: Math.min(left, post - r), hi: Math.max(right, post + r) }; // angles from the way to the middle
   }
-  /** Side-on to the animal where it eats, with the Fertobot clear of its body in the same picture. */
+  /** Side-on to the animal where it eats, with the Fertobot clear of its body in the same picture if it is near. */
   #plan(a) {
     const sp = a.sp, h = sp.height * a.scale, front = sp.muzzle[1] + (sp.trunk ? 0.6 : 0), back = sp.tail[0][1], centre = ((front + back) / 2) * a.scale, body = { half: ((front - back) / 2) * a.scale + 0.15, wide: sp.girth * a.scale };
     // Until it stands there: facing into the field, with the middle of its zone in reach of its mouth
-    const here = a.state !== 'enter', f = here ? a.forward : { x: +!a.north, z: +a.north }, short = a.reach - centre, m = here ? a.world(0, centre) : { x: a.zone.x - f.x * short, z: a.zone.z - f.z * short }; m.y = 0;
-    const eye = here && this.animal === a ? this.camera.position.clone().sub(m) : m, side = Math.sign(f.z * eye.x - f.x * eye.z) || 1, u = V(f.x, 0, f.z), s = V(f.z * side, 0, -f.x * side); // stay on your side of it; at first, the side away from the Fertobot
+    const here = a.state !== 'enter', f = here ? a.forward : a.into, short = a.reach - centre, m = here ? a.world(0, centre) : { x: a.zone.x - f.x * short, z: a.zone.z - f.z * short }; m.y = 0;
+    const eye = here && this.animal === a ? this.camera.position.clone().sub(m) : m, side = Math.sign(f.z * eye.x - f.x * eye.z) || 1, u = V(f.x, 0, f.z), s = V(f.z * side, 0, -f.x * side), far = Math.hypot(m.x, m.z) > FAR; // stay on your side of it; at first, the side away from the Fertobot
     const at = (phi, d) => V().addScaledVector(s, Math.cos(phi) * d).addScaledVector(u, Math.sin(phi) * d), across = this.across, near = Math.max(2.6 + 2 * h, (body.half * 1.3) / Math.tan(across / 2));
-    this.shot = { body, centre, h, at }; let phi = 0.25, D = near, middle = 0, fits = false;
+    if (outside(m.x + s.x * near, m.z + s.z * near) > 3.2) s.negate(); // not from inside the neighbours' maize
+    this.shot = { body, centre, h, at }; let phi = 0.25, D = near, middle = 0, fits = far;
     for (let i = 0; i < 54 && !fits; i++) { // swing to either side; if they do not fit together, step back and try again
       const n = i % 18, far = near * (1 + 0.17 * Math.floor(i / 18)), swing = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 0.09, q = this.#lie(at(swing, far).add(m), m, f);
       if (q.gap > 0.05 && q.hi - q.lo < across * 0.92) { fits = true; phi = swing; D = far; middle = (q.lo + q.hi) / 2; }
@@ -61,7 +63,7 @@ export class Views {
   }
   /** While it eats: go round it if its body hides the Fertobot, or if the Fertobot is no longer in the picture. */
   #settle(a, dt) {
-    const c = this.camera.position, t = this.orbit.target; this.rest -= dt; if (a.state === 'enter' || this.flight) return;
+    const c = this.camera.position, t = this.orbit.target; this.rest -= dt; if (a.state === 'enter' || this.flight || a.distance > FAR) return;
     const q = this.#lie(c, a.world(0, this.shot.centre), a.forward), turn = wrap(q.to - Math.atan2(t.x - c.x, t.z - c.z)), good = q.gap > 0 && Math.max(q.hi + turn, -q.lo - turn) < this.across / 2;
     this.poor = good ? 0 : this.poor + dt; if (this.poor < 0.7 || this.rest > 0) return; this.rest = 4;
     const { shot } = this; if (this.#plan(a)) this.#glide(); else this.shot = shot; // nothing better: stay
@@ -69,15 +71,16 @@ export class Views {
   /** Walk along with the animal: from behind and beside it on the path, side-on once it is in the crop. */
   #aim(dt) {
     const { animal: a, shot, ref, want, step } = this, m = a.world(0, shot.centre); step.copy(ref); ref.lerp(this.v.set(m.x, 0, m.z), 1 - Math.exp(-dt * 2.6)); step.subVectors(ref, step);
-    const left = a.north ? ref.x - a.zone.x : ref.z - a.zone.z, k = a.state === 'enter' ? smooth(1 - clamp((left - 0.8) / 3.5, 0, 1)) : 1, c = shot.at(mix(0.72, shot.phi, k), shot.D * mix(0.85, 1, k));
+    const left = (a.zone.x - ref.x) * a.way.x + (a.zone.z - ref.z) * a.way.z, k = a.state === 'enter' ? smooth(1 - clamp((left - 0.8) / 3.5, 0, 1)) : 1, c = shot.at(mix(0.72, shot.phi, k), shot.D * mix(0.85, 1, k));
     want.p.copy(ref).add(c).setY(1 + 0.6 * shot.h); want.t.copy(ref).addScaledVector(shot.off, k).setY(0.52 * shot.h + (this.aspect < 1.1 ? 0.08 * shot.D : 0)); return step;
   }
-  /** From behind the Fertobot, watch an animal go. */
+  /** Watch an animal go: from behind the Fertobot, or from where you are if that is too far away. */
   #seeOff(a, dt) {
     const { want, camera, orbit } = this, to = Math.atan2(a.x, a.z); let w = this.watch;
     if (!w) { // pass on the side you are already on
-      w = this.watch = { to, side: Math.sign(camera.position.x * Math.cos(to) - camera.position.z * Math.sin(to)) || 1 }; if (this.auto) this.#glide(1.7);
+      w = this.watch = { to, stay: a.distance > FAR, side: Math.sign(camera.position.x * Math.cos(to) - camera.position.z * Math.sin(to)) || 1 }; if (w.stay) want.p.copy(camera.position); else if (this.auto) this.#glide(1.7);
     }
+    if (w.stay) { want.t.lerp(this.v.set(a.x, 0.52 * a.sp.height, a.z), 1 - Math.exp(-dt * 3)); return; }
     w.to += wrap(to - w.to) * (1 - Math.exp(-dt * 2)); const k = clamp(1.2 / this.aspect, 1, 1.8), fx = Math.sin(w.to), fz = Math.cos(w.to), ahead = Math.min(a.distance, 5);
     want.t.set(fx * ahead, 0.8, fz * ahead); want.p.set(Math.max(-4.2, (fz * 1.5 * w.side - fx * 3.4) * k), 0.8 + 1.4 * k, (-fx * 1.5 * w.side - fz * 3.4) * k);
   }
