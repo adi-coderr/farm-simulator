@@ -39,9 +39,10 @@ export function think(herd, a, dt, world, grip) {
   a.strayFor -= dt; if (a.strayFor < 0) { a.strayFor = 0.8 + 2.6 * r(); a.strayTo = 0.2 * bell(r); a.hasteTo = 1 + 0.13 * bell(r); }
   a.stray += (a.strayTo - a.stray) * (1 - Math.exp(-dt * 1.2)); a.haste += (a.hasteTo - a.haste) * (1 - Math.exp(-dt * 1.2));
   if (speed > 0) { want += a.stray * (1 - straight); speed *= a.pace * a.haste; }
+  if (a.distance < a.sp.girth + 2.6) { const { near } = a, side = Math.abs(wrap(want - a.heading)), at = Math.abs(wrap(toward(a, near) - a.heading)); if (side > 0.35 && at < 1.7) speed *= clamp(1.35 - side, 0.3, 1); } // turning close to a Fertobot: slowly, so as not to swing into it
   a.headUp += clamp(head - a.headUp, -dt * 1.6, dt * (a.fear > 0.05 || gone(a) || a.state === 'dash' ? 3.6 : 2.2));
   // Where its nose is, or would be if it put its head down: ahead of it, low over the ground
-  if (!act.aim) { const p = a.world(0.1 * Math.sin(a.t * 0.9 + a.salt), a.reach * 0.96); a.aim.x = p.x; a.aim.z = p.z; a.aim.y = groundHeight(p.x, p.z, herd.spot) + (a.nose ? 0.05 : 0.3); }
+  if (!act.aim) { const p = a.world(0.1 * Math.sin(a.t * 0.9 + a.salt), a.reach * 0.96); a.aim.x = p.x; a.aim.z = p.z; a.aim.y = groundHeight(p.x, p.z, herd.spots) + (a.nose ? 0.05 : 0.3); }
   const k = 1 - Math.exp(-dt * 6); for (const c of ['x', 'y', 'z']) a.feed[c] += (a.aim[c] - a.feed[c]) * k;
   a.drive(dt, speed, want, grip);
 }
@@ -56,12 +57,12 @@ function urges(herd, a, dt, world) {
     if (a.gaze && a.fear <= 0.05 && a.state !== 'visit') { a.gaze = null; a.gazeFor = 0; } if (a.gazeFor < 0) { a.idle = 0.16 * bell(r); a.gazeFor = 1 + 4 * r(); }
     if (settled && n.look < 0 && !full) lookUp(herd, a, about(r, w.gaze / Math.sqrt(a.bold), 0.55));
   }
-  if (a.fear > 0.05) a.gaze = herd.spot;
+  if (a.fear > 0.05) a.gaze = a.alarm ?? a.near;
   if (!settled || a.lookFor > 0 || full) return;
   if (n.jump < 0) { n.jump = until(r, w.jump); if (r() < 1 / (1 + mates(herd, a, 10).length)) startle(herd, a, a.world(6 * bell(r), 6 * bell(r))); return; } // one alarm serves the whole group
   if (['groom', 'rest', 'root'].includes(a.state)) return;
   for (const k of ['groom', 'root', 'rest']) if (n[k] < 0) {
-    n[k] = until(r, w[k] * a.lively); if (k === 'root' && far(a, herd.spot) < a.reach + 0.8) continue;
+    n[k] = until(r, w[k] * a.lively); if (k === 'root' && a.distance < a.reach + 0.8) continue;
     a.plant = -1; a.pause = { for: about(r, { groom: 4.5, root: 9, rest: 15 }[k]), side: r() < 0.5 ? -1 : 1, x: a.x, z: a.z, next: 0 }; go(a, k); return;
   }
 }
@@ -75,19 +76,21 @@ export function lookUp(herd, a, seconds, at = null, echo = true) {
 /** What catches its eye: the Fertobot, another animal, the way it came in, or nothing you could name. */
 function something(herd, a) {
   const r = a.rnd, d = a.distance, others = herd.list.filter((b) => b !== a && far(a, b) < 15), w = [d < 5 ? 1.6 : d < 12 ? 0.9 : 0.1, others.length ? 0.9 : 0, a.gate ? 0.5 : 0, 2.2]; let k = r() * w.reduce((s, q) => s + q, 0), i = 0; while (i < 3 && (k -= w[i]) > 0) i++;
-  return i === 0 ? herd.spot : i === 1 ? others[Math.floor(r() * others.length)] : i === 2 ? a.gate : (() => { const t = a.heading + 2.4 * (r() - 0.5); return { x: a.x + 9 * Math.sin(t), z: a.z + 9 * Math.cos(t) }; })();
+  return i === 0 ? a.near : i === 1 ? others[Math.floor(r() * others.length)] : i === 2 ? a.gate : (() => { const t = a.heading + 2.4 * (r() - 0.5); return { x: a.x + 9 * Math.sin(t), z: a.z + 9 * Math.cos(t) }; })();
 }
 
 /** Something made it jump: a few quick strides away from it, then it stands and stares. Its own kind follow. */
 export function startle(herd, a, from, spread = true) {
   const r = a.rnd, base = Math.atan2(a.x - from.x, a.z - from.z); let best = null, score = -Infinity;
-  for (let i = 0; i < 8; i++) { const t = base + 0.5 * bell(r), d = 3 + 5 * r(), p = inside(a.x + Math.sin(t) * d, a.z + Math.cos(t) * d), s = Math.min(far(a, p), 6) + 8 * Math.min(passes(a, p, herd.spot) - a.sp.girth - 0.9, 0) + herd.list.reduce((q, b) => q + (b === a ? 0 : 2 * Math.min(passes(a, p, b) - a.sp.girth - b.sp.girth - 0.4, 0)), 0); if (s > score) { score = s; best = p; } }
+  for (let i = 0; i < 8; i++) { const t = base + 0.5 * bell(r), d = 3 + 5 * r(), p = inside(a.x + Math.sin(t) * d, a.z + Math.cos(t) * d), s = Math.min(far(a, p), 6) + 8 * Math.min(past(herd, a, p) - a.sp.girth - 0.9, 0) + herd.list.reduce((q, b) => q + (b === a ? 0 : 2 * Math.min(passes(a, p, b) - a.sp.girth - b.sp.girth - 0.4, 0)), 0); if (s > score) { score = s; best = p; } }
   a.plant = -1; a.goal = best; a.scare = { x: from.x, z: from.z }; go(a, 'dash');
   if (spread) for (const b of mates(herd, a, 9)) if (r() < 0.6 && b.state !== 'enter' && b.state !== 'dash') startle(herd, b, from, false); else lookUp(herd, b, 3 + 3 * r(), a, false);
 }
 const inside = (x, z, m = 1.5) => ({ x: clamp(x, FIELD.x0 + m, FIELD.x0 + FIELD.size - m), z: clamp(z, FIELD.z0 + m, FIELD.z0 + FIELD.size - m) });
 /** How near the straight way from a to b comes to p. */
-const passes = (a, b, p) => { const dx = b.x - a.x, dz = b.z - a.z, k = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(a.x + dx * k - p.x, a.z + dz * k - p.z); };
+export const passes = (a, b, p) => { const dx = b.x - a.x, dz = b.z - a.z, k = clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(a.x + dx * k - p.x, a.z + dz * k - p.z); };
+/** How near it comes to any Fertobot. */
+const past = (herd, a, b) => Math.min(...herd.spots.map((s) => passes(a, b, s)));
 
 /** Enough of this part of the field: off to another one, or first over to that strange post. */
 function moveOn(herd, a) {
@@ -99,21 +102,21 @@ function moveOn(herd, a) {
 export function elsewhere(herd, a) {
   const r = a.rnd, w = a.sp.ways, kind = mates(herd, a, 60); let best = null, score = -Infinity;
   for (let i = 0; i < 14; i++) {
-    const t = a.heading + 1.1 * bell(r), d = about(r, w.roam, 0.45), p = inside(a.x + Math.sin(t) * d, a.z + Math.cos(t) * d), post = far(p, herd.spot); if (post < a.sp.girth + 1.8 || (i < 10 && far(a, p) < 2)) continue;
-    let s = 0.9 * r() + 2.5 * herd.crop.fresh(p.x, p.z) - 0.07 * Math.max(0, -outside(p.x, p.z) - 6) + 1.5 * Math.min(passes(a, p, herd.spot) - a.sp.girth - 1, 0);
+    const t = a.heading + 1.1 * bell(r), d = about(r, w.roam, 0.45), p = inside(a.x + Math.sin(t) * d, a.z + Math.cos(t) * d), post = Math.min(...herd.spots.map((s) => far(p, s))); if (post < a.sp.girth + 1.8 || (i < 10 && far(a, p) < 2)) continue;
+    let s = 0.9 * r() + 2.5 * herd.crop.fresh(p.x, p.z) - 0.07 * Math.max(0, -outside(p.x, p.z) - 6) + 1.5 * Math.min(past(herd, a, p) - a.sp.girth - 1, 0);
     for (const b of herd.list) if (b !== a) { const room = 0.8 * (a.sp.reach + b.sp.reach); s -= 2 * Math.max(0, 1 - Math.min(far(p, b), far(p, b.zone)) / room); }
     if (kind.length) s -= 0.22 * Math.max(0, Math.min(...kind.map((b) => far(p, b))) - w.near);
     if (s > score) { score = s; best = p; }
   }
-  return best ?? inside(a.x + (a.x - herd.spot.x), a.z + (a.z - herd.spot.z), 2);
+  const { near } = a; return best ?? inside(a.x + (a.x - near.x), a.z + (a.z - near.z), 2);
 }
 
 /** A plant to go to: near, in reach and ahead, in this part of the field, not another animal's. Never quite the same choice twice. */
 function choose(herd, a) {
-  const c = herd.crop, { spot } = herd, claimed = new Set(herd.list.filter((b) => b !== a).map((b) => b.plant)); a.salt = a.rnd() * 100;
+  const c = herd.crop, claimed = new Set(herd.list.filter((b) => b !== a).map((b) => b.plant)); a.salt = a.rnd() * 100;
   return c.pick((i) => {
     if (c.eaten[i] > 0.7 || c.flat[i] > 0.75 || i === a.last || claimed.has(i)) return Infinity;
-    const dx = c.x[i] - a.x, dz = c.z[i] - a.z, d = Math.hypot(dx, dz), post = Math.hypot(c.x[i] - spot.x, c.z[i] - spot.z); if (post < a.sp.girth + 1.1 || d < a.reach * 0.7) return Infinity; // not between its own feet
+    const dx = c.x[i] - a.x, dz = c.z[i] - a.z, d = Math.hypot(dx, dz); if (c.post[i] < a.sp.girth + 1.1 || d < a.reach * 0.7) return Infinity; // not between its own feet
     const angle = Math.abs(wrap(Math.atan2(dx, dz) - a.heading)), zone = Math.hypot(c.x[i] - a.zone.x, c.z[i] - a.zone.z), whim = Math.sin(i * 12.9898 + a.salt) * 43758.5453;
     let crowd = 0; for (const b of herd.list) if (b !== a) crowd += Math.max(0, 1 + a.sp.girth * 3 - Math.hypot(c.x[i] - b.x, c.z[i] - b.z));
     return Math.abs(d - a.reach) + angle * 0.7 + Math.max(0, zone - 1.6) * 1.2 + crowd * 2 + (a.state === 'enter' ? zone * 3 : 0.9 * (whim - Math.floor(whim)));
@@ -125,9 +128,10 @@ function enter(herd, a, dt) {
   const r = a.rnd, w = a.sp.ways, onPath = outside(a.x, a.z) > 0.2, gap = (a.zone.x - a.x) * a.way.x + (a.zone.z - a.z) * a.way.z;
   if (onPath && gap > 1.6) return { speed: walkSpeed(a.hip, 0.32), want: Math.atan2(a.way.x, a.way.z) + steer(herd, a, Math.atan2(a.way.x, a.way.z)), straight: 0.7 };
   if (onPath && a.edge === undefined && gap < 0.9) { // the first one stops to see whether it is safe; those that follow hardly do
-    a.edge = Math.min(9, about(r, (w.edge / a.bold) * (herd.list.some((b) => b !== a && outside(b.x, b.z) < 0 && !gone(b)) ? 0.4 : 1))); a.gate = { x: a.x, z: a.z }; a.lookFor = a.edge; a.gaze = r() < 0.5 && a.distance < 14 ? herd.spot : a.zone; a.gazeFor = 0.8 + 1.5 * r();
+    a.edge = Math.min(9, about(r, (w.edge / a.bold) * (herd.list.some((b) => b !== a && outside(b.x, b.z) < 0 && !gone(b)) ? 0.4 : 1))); a.gate = { x: a.x, z: a.z }; a.lookFor = a.edge; a.gaze = r() < 0.5 && a.distance < 14 ? a.near : a.zone; a.gazeFor = 0.8 + 1.5 * r();
   }
   if (a.edge > 0) { a.edge -= dt; return { want: toward(a, a.zone) }; }
+  if (!onPath && far(a, a.zone) < a.reach + 1.2 && (a.linger = (a.linger ?? 0) + dt) > 6) { go(a, 'walk'); a.patchFor = -1; a.plant = -1; return {}; } // it cannot get at a plant here: on to another part
   return walk(herd, a, dt);
 }
 
@@ -141,7 +145,7 @@ function walk(herd, a) {
   if (!first && a.t > 9) { a.last = a.plant; a.plant = -1; a.t = 0; if (++a.tries > 1) moveOn(herd, a); return {}; } // cannot get at it: another one
   if (d < a.reach + 0.07 && off < 0.42) { settle(a); return {}; }
   const speed = d < a.reach * 0.75 && off < 0.6 ? 0 : walkSpeed(a.hip, outside(a.x, a.z) > 0.2 ? 0.32 : 0.13) * clamp((d - a.reach) / 0.5, 0, 1) * (off > 1.1 ? 0.35 : 1);
-  want += steer(herd, a, want); return { speed, want, head: !first && d < a.reach + 1.3 ? 0.3 : 1, straight: 1 - clamp((d - a.reach) / 2.5, 0, 1) };
+  want += steer(herd, a, want, d - a.reach); return { speed, want, head: !first && d < a.reach + 1.3 ? 0.3 : 1, straight: 1 - clamp((d - a.reach) / 2.5, 0, 1) };
 }
 /** Head down at a plant, for a few bites or for many. */
 function settle(a) { const r = a.rnd; go(a, 'eat'); a.bite = 0; a.tries = 0; a.stayFor = about(r, a.sp.ways.stay, 0.65); a.jitter = [(r() - 0.5) * 0.14, (r() - 0.5) * 0.14]; }
@@ -168,21 +172,21 @@ function eat(herd, a, dt) {
 /** Off to another part of the field, looking about or with its nose along the ground. */
 function roam(herd, a) {
   const d = far(a, a.zone); if (d < Math.max(1, a.reach * 0.7) || a.t > 25) { go(a, 'walk'); return {}; }
-  let want = toward(a, a.zone); const off = Math.abs(wrap(want - a.heading)); want += steer(herd, a, want);
+  let want = toward(a, a.zone); const off = Math.abs(wrap(want - a.heading)); want += steer(herd, a, want, d);
   return { speed: walkSpeed(a.hip, 0.15) * (a.nose ? 0.75 : 1) * (off > 1.1 ? 0.4 : 1), want, head: a.nose ? 0.15 : 0.9, straight: d < 2 ? 0.7 : 0 };
 }
 
 /** Comes up to the Fertobot, a few steps at a time, and stretches its nose out to it. It does not touch it. */
 function visit(herd, a, dt) {
-  const { spot } = herd, d = a.distance, stop = a.reach + (a.sp.trunk ? 1 : 0.6), there = d < stop + 0.2; if (a.t > 25 || a.pause.for < 0) { if (there && a.rnd() < 0.3 / a.bold) startle(herd, a, spot, false); else { a.next.visit = Math.max(a.next.visit, 20); moveOn(herd, a); } return {}; }
-  a.gaze = spot; if (there) a.pause.for -= dt; const want = toward(a, spot), faces = Math.abs(wrap(want - a.heading)) < 0.7, k = there ? 0.72 : 0.5; if (faces) { a.aim.x = a.x + (spot.x - a.x) * k; a.aim.z = a.z + (spot.z - a.z) * k; a.aim.y = groundHeight(a.aim.x, a.aim.z, spot) + 0.62 * a.hip; }
-  const slow = Math.sin(a.t * 1.1 + a.salt) > -0.35 ? 1 : 0.15; return { speed: walkSpeed(a.hip, 0.07) * clamp((d - stop) / 0.6, 0, 1) * slow * (faces ? 1 : 0.3), want: want + steer(herd, a, want, false), head: there ? 0.45 : 0.9, straight: 1, aim: faces };
+  const spot = a.near, d = a.distance, stop = a.reach + (a.sp.trunk ? 1 : 0.6), there = d < stop + 0.2; if (a.t > 25 || a.pause.for < 0) { if (there && a.rnd() < 0.3 / a.bold) startle(herd, a, spot, false); else { a.next.visit = Math.max(a.next.visit, 20); moveOn(herd, a); } return {}; }
+  a.gaze = spot; if (there) a.pause.for -= dt; const want = toward(a, spot), faces = Math.abs(wrap(want - a.heading)) < 0.7, k = there ? 0.72 : 0.5; if (faces) { a.aim.x = a.x + (spot.x - a.x) * k; a.aim.z = a.z + (spot.z - a.z) * k; a.aim.y = groundHeight(a.aim.x, a.aim.z, herd.spots) + 0.62 * a.hip; }
+  const slow = Math.sin(a.t * 1.1 + a.salt) > -0.35 ? 1 : 0.15; return { speed: walkSpeed(a.hip, 0.07) * clamp((d - stop) / 0.6, 0, 1) * slow * (faces ? 1 : 0.3), want: want + steer(herd, a, want, d, spot), head: there ? 0.45 : 0.9, straight: 1, aim: faces };
 }
 
 /** A boar pushes its snout through the soil and turns plants over with it. */
 function root(herd, a, dt) {
   const q = a.pause, f = a.forward; q.for -= dt; q.next -= dt; if (q.for < 0 || a.distance < a.reach + 0.6 || outside(a.x + f.x * 2, a.z + f.z * 2) > -0.4) { go(a, 'walk'); return {}; }
-  const p = a.world(0.17 * Math.sin(a.t * 2.3 + a.salt), a.reach * (0.98 + 0.05 * Math.sin(a.t * 3.7))), y = groundHeight(p.x, p.z, herd.spot); a.aim.x = p.x; a.aim.z = p.z; a.aim.y = y + 0.03 + 0.05 * Math.max(0, Math.sin(a.t * 3.7));
+  const p = a.world(0.17 * Math.sin(a.t * 2.3 + a.salt), a.reach * (0.98 + 0.05 * Math.sin(a.t * 3.7))), y = groundHeight(p.x, p.z, herd.spots); a.aim.x = p.x; a.aim.z = p.z; a.aim.y = y + 0.03 + 0.05 * Math.max(0, Math.sin(a.t * 3.7));
   if (q.next < 0 && a.headUp < 0.2) { q.next = 0.5 + 0.7 * a.rnd(); herd.crop.tread(a.feed.x, a.feed.z, 0.26, 0.55, f.x, f.z); herd.mark({ x: a.feed.x, z: a.feed.z, yaw: a.heading, r: 0.08 + 0.05 * a.rnd(), depth: 0.05, round: true }); }
   const want = a.heading + 0.5 * a.stray; return { speed: 0.13 * (1 + Math.sin(a.t * 1.3 + a.salt)), want: want + steer(herd, a, want), head: 0, aim: true };
 }
@@ -203,14 +207,23 @@ function away(herd, a) {
   return { speed: flee ? a.sp.run * (a.sp.trunk ? 0.8 : 1) : walkSpeed(a.hip, 0.34), want: want + steer(herd, a, want), straight: 0.4 };
 }
 
-/** Turn away from the Fertobot and from other animals that stand in the way. */
-function steer(herd, a, want, post = true) {
-  let turn = 0; const f = { x: Math.sin(want), z: Math.cos(want) }, on = 2.2 + a.speed, things = herd.list.filter((b) => b !== a).map((b) => ({ x: b.x, z: b.z, r: b.sp.girth * 1.6 })); if (post) things.push({ x: herd.spot.x, z: herd.spot.z, r: 0.35 });
-  for (const o of things) {
-    const dx = o.x - a.x, dz = o.z - a.z, ahead = dx * f.x + dz * f.z, side = dx * f.z - dz * f.x, clear = o.r + a.sp.girth + 0.25;
+/** Turn away from other animals that stand in the way, and find a way between the Fertobots. `go`: how far it will walk; what is beyond does not matter. `but`: one it wants to go up to. */
+function steer(herd, a, want, go = Infinity, but = null) {
+  let turn = 0; const f = { x: Math.sin(want), z: Math.cos(want) }, on = 2.2 + a.speed;
+  for (const o of herd.list) if (o !== a) {
+    const dx = o.x - a.x, dz = o.z - a.z, ahead = dx * f.x + dz * f.z, side = dx * f.z - dz * f.x, clear = 1.6 * o.sp.girth + a.sp.girth + 0.25;
     if (ahead > -0.3 && ahead < on && Math.abs(side) < clear) turn += (side > 0 ? -1 : 1) * (1 - Math.abs(side) / clear) * 1.1 * clamp(1.6 - ahead / on, 0.2, 1);
   }
-  return clamp(turn, -1.3, 1.3);
+  turn = clamp(turn, -1.3, 1.3);
+  // Posts do not move: of all the ways it could turn, the one that passes them with room to spare and leads least astray. Big ones turn slowly, so they look further ahead
+  const see = Math.min(2.4 + 1.8 * a.speed + a.sp.girth, go + a.sp.girth + 0.4), clear = a.sp.girth + 0.8, posts = herd.spots.filter((s) => s !== but && Math.abs(s.x - a.x) < see && Math.abs(s.z - a.z) < see); if (!posts.length) return turn;
+  let best = turn, low = Infinity;
+  for (let i = 0; i < 25; i++) {
+    const t = turn + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.16, x = Math.sin(want + t), z = Math.cos(want + t); let cost = 0.5 * Math.abs(t - turn) + 0.12 * Math.abs(wrap(want + t - a.heading));
+    for (const s of posts) { const dx = s.x - a.x, dz = s.z - a.z, ahead = dx * x + dz * z; if (ahead > 0 && ahead < see) cost += 6 * Math.max(0, clear - Math.abs(dx * z - dz * x)) * clamp(1.7 - ahead / see, 0, 1); }
+    if (cost < low - 1e-9) { low = cost; best = t; }
+  }
+  return best;
 }
 
 /** Another one looked up: look the same way, a moment later. */

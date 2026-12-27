@@ -1,15 +1,16 @@
 // Ties the models together. Sun, soil water and battery follow the simulated clock;
 // wind, sway, falling drops and animals always run in real time.
-import { POWER, PRODUCT, SITE } from '../config.js';
+import { SITE } from '../config.js';
 import { airDensity, betaFromRain, betaFromVisibility, satVapour } from './air.js';
-import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, planeOfArray, sunPosition } from './sun.js';
+import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition } from './sun.js';
 import { Wind } from './wind.js';
-import { FIELD, MAIZE, standAt } from './land.js';
+import { APART, FIELD, MAIZE, standAt, standNext } from './land.js';
 import { Soil, et0 } from './soil.js';
-import { PANEL_Y, Post, SPREAD } from './post.js';
 import { Crop } from './crop.js';
 import { Herd } from './herd.js';
-import { Guard } from './guard.js';
+import { Fertobot } from './fertobot.js';
+
+export const BOTS_MAX = 12;
 
 export const PRESETS = {
   sun: { cloud: 0.15, rain: 0, visibility: 25000, wind: 3, windFrom: 250 },
@@ -29,18 +30,37 @@ export class World {
     this.target = { ...PRESETS.sun };   // what the controls ask for
     this.now = { ...PRESETS.sun };      // what the weather has eased to
     this.year = year; this.day = dayOfYear; this.hour = hour; this.timeScale = 60; this.cameraOn = false;
-    this.spot = standAt(0, 0);          // where the Fertobot stands and which way it looks; the parts below share it
-    this.wind = new Wind(SITE.cropHeight, rnd, MAIZE, this.spot); this.soil = new Soil(); this.post = new Post(this.spot);
-    this.crop = new Crop(this.spot); this.herd = new Herd(this.crop, rnd, this.spot); this.guard = new Guard(rnd);
-    this.battery = 0.6 * POWER.batteryWh; this.solarW = 0; this.windNow = 0;
+    this.spots = [standAt(0, 0)];       // where each Fertobot stands and which way it looks; the parts below share this list
+    this.rnd = rnd; this.wind = new Wind(SITE.cropHeight, rnd, MAIZE, this.spots); this.soil = new Soil(); this.crop = new Crop(this.spots); this.herd = new Herd(this.crop, rnd, this.spots);
+    this.bots = [new Fertobot(this.spots[0], this.wind, rnd)]; this.chosen = 0;
     this.step(0);
   }
-  /** Dig the Fertobot in at another spot, as near to (x, z) as it can stand. If an animal is there, it goes further along the row. */
-  place(x, z) {
-    const at = standAt(x, z), free = (s) => this.herd.list.every((a) => a.distanceTo(s.x, s.z) > a.reach + 0.5); let to = at;
-    for (let k = 1; k < 2 * FIELD.size && !free(to); k++) for (const side of [1, -1]) { const s = standAt(at.x, at.z + side * k * 0.5); if (free(s)) { to = s; break; } }
-    Object.assign(this.spot, to); this.post.reset(); this.guard.restart(); this.wind.moved(); this.crop.settle(this.spot); this.herd.moved();
+  /** The Fertobot you have chosen: the readings, the settings and the fixed views are about this one. */
+  get bot() { return this.bots[this.chosen]; }
+  get spot() { return this.bot.spot; }
+  get post() { return this.bot.post; }
+  get guard() { return this.bot.guard; }
+
+  /** How many Fertobots stand in the field. A new one goes to the place farthest from the others, set up like the chosen one; the newest goes first. */
+  setCount(n) {
+    n = clamp(Math.round(n), 1, BOTS_MAX); const { bots, spots } = this; if (n === bots.length) return;
+    bots.length = spots.length = Math.min(n, bots.length);
+    while (bots.length < n) {
+      const at = standNext(spots), spot = this.#free(at.x, at.z), b = new Fertobot(spot, this.wind, this.rnd), like = this.bots[Math.min(this.chosen, bots.length - 1)];
+      b.post.depth = like.post.depth; b.post.tiltDeg = like.post.tiltDeg; b.guard.alarm = like.guard.alarm; spots.push(spot); bots.push(b);
+    }
+    this.chosen = Math.min(this.chosen, n - 1); this.#moved();
   }
+  /** Dig the chosen Fertobot in at another spot, as near to (x, z) as it can stand. */
+  place(x, z) { this.bot.moveTo(this.#free(x, z, this.spot)); this.#moved(); }
+  /** The spot nearest to (x, z). If an animal or another Fertobot is there, it is further along the row. */
+  #free(x, z, own = null) {
+    const free = (s) => this.herd.list.every((a) => a.distanceTo(s.x, s.z) > a.reach + 0.5) && this.spots.every((p) => p === own || Math.hypot(p.x - s.x, p.z - s.z) >= APART), at = standAt(x, z); if (free(at)) return at;
+    for (let k = 1; k < 2 * FIELD.size; k++) for (const side of [1, -1]) { const s = standAt(at.x, at.z + side * k * 0.5); if (free(s)) return s; }
+    return at;
+  }
+  #moved() { this.wind.moved(); this.crop.settle(this.spots); this.herd.moved(); }
+
   step(dt) {
     const n = this.now, t = this.target, k = 1 - Math.exp(-dt / 1.2);
     for (const key of ['cloud', 'rain', 'wind']) n[key] += (t[key] - n[key]) * k;
@@ -68,39 +88,14 @@ export class World {
     this.moon = moonPosition(SITE.latitudeDeg, SITE.longitudeDeg, this.year, this.day, this.hour); this.moon.light = moonlight(this.moon, weather);
     this.lux = (this.light.ghi + this.moon.light.ghi) * LUMENS_PER_WATT + 0.002 * (1 - 0.7 * n.cloud); // plus stars
 
-    // Wind, animals and post, in real time
-    this.wind.set(n.wind, n.windFrom); this.wind.step(dt);
-    this.gust = this.wind.gust(); const air = this.wind.at(PANEL_Y, this.wind.gust(0, SPREAD));
-    this.windNow += (Math.hypot(air.x, air.z) - this.windNow) * (1 - Math.exp(-dt / 0.7)); // a wind meter needs most of a second to follow a gust
-    this.herd.step(dt, this);
-    this.post.step(dt, this.wind, this.rho, this.soil.th);
-    this.#crush();
-
-    // Panel
-    const normal = this.post.panelNormal, u = this.wind.mean(PANEL_Y);
-    this.poa = normal.y > 0 ? planeOfArray(this.light, this.sun.dir, normal, SITE.albedo) : 0;
-    this.cellTemp = this.temp + this.poa / (25 + 6.84 * u); // Faiman
-    this.solarW = Math.max(0, PRODUCT.panel.width * PRODUCT.panel.depth * POWER.moduleEfficiency * this.poa
-      * (1 + POWER.tempCoefficient * (this.cellTemp - 25)) * POWER.wiringEfficiency);
-
-    // Electronics and battery. Lithium cells take a limited current, and less as they fill up.
-    this.guard.step(dt, this);
-    const empty = this.battery <= 0 && this.solarW < POWER.cameraW;
-    this.loadW = empty ? 0 : (this.cameraOn || this.guard.awake ? POWER.cameraW : POWER.sleepW) + (this.guard.ringing ? POWER.buzzerW : 0);
-    const room = clamp((1 - this.battery / POWER.batteryWh) / 0.1, 0, 1), most = POWER.maxChargeC * POWER.batteryWh * room;
-    const spare = this.solarW - this.loadW;
-    this.chargeW = spare > 0 ? Math.min(spare, most) * POWER.chargeEfficiency : spare;
-    this.battery = clamp(this.battery + (this.chargeW * sim) / 3600, 0, POWER.batteryWh);
+    // Wind, animals and Fertobots, in real time
+    this.wind.set(n.wind, n.windFrom); this.wind.step(dt); this.gust = this.wind.gust();
+    this.herd.step(dt, this); for (const b of this.bots) b.step(dt, sim, this);
 
     // Soil water: sunlight in, less heat radiated back to the sky (FAO-56; cloud holds it in)
     const e = (this.humidity * satVapour(this.temp)) / 1000, sky = 5.67e-8 * (this.temp + 273.15) ** 4 * (0.34 - 0.14 * Math.sqrt(e)) * (1 - 0.8 * n.cloud);
     this.et = et0(this.light.ghi * (1 - SITE.albedo) - sky, this.temp, this.humidity, this.wind.mean(2));
     if (sim > 0) this.soil.step(sim, n.rain / 3.6e6, this.et);
-  }
-  /** A falling post flattens the crop under it. */
-  #crush() {
-    if (this.post.lean < 1.1) { this.crushed = false; return; } if (this.crushed) return; this.crushed = true;
-    for (let y = 0.2; y < PANEL_Y + 0.1; y += 0.15) { const p = this.post.place({ x: 0, y, z: 0 }); this.crop.tread(p.x, p.z, y > 1.2 ? 0.4 : 0.22, 1, p.x - this.spot.x, p.z - this.spot.z); }
   }
   /** Share of an object's contrast left after d metres of this air. */
   contrastAt(d) { return Math.exp(-this.beta * d); }

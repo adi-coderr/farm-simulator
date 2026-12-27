@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='12' y='9' width='8' height='20' fill='%23dcdad0'/><rect x='11' y='24' width='10' height='5' fill='%230e1f4d'/><path d='M4 9 26 3l2 4L6 12z' fill='%231b356f'/></svg>">
 </head>
 <body>
-<main id="scene" aria-label="Three-dimensional view of the Fertobot on the farm">
+<main id="scene" aria-label="Three-dimensional view of the farm">
   <canvas id="view" tabindex="0" aria-label="Drag to look around, scroll to zoom, click the Fertobot to push it"></canvas>
   <div id="labels" aria-hidden="true"></div>
   <header>
@@ -25,7 +25,7 @@
 </main>
 
 <section class="read" aria-label="Live readings">
-  <div class="main"><h2>Hold in the soil</h2><p class="big" id="hold"></p><div class="bar"><i id="holdBar"></i></div><p id="holdNote"></p></div>
+  <div class="main"><h2 id="holdOf">Hold in the soil</h2><p class="big" id="hold"></p><div class="bar"><i id="holdBar"></i></div><p id="holdNote"></p></div>
   <div><h2>Wind at the panel</h2><p class="big" id="windNow"></p><p id="windNote"></p></div>
   <div><h2>Solar panel</h2><p class="big" id="solar"></p><p id="solarNote"></p></div>
   <div><h2>Battery</h2><p class="big" id="battery"></p><p id="batteryNote"></p></div>
@@ -37,19 +37,23 @@
     <h2>Animals</h2>
     <p class="lead">Click an animal and it walks in to eat the crop.</p>
     <div class="animals" id="animals" role="group" aria-label="Send an animal into the field"></div>
+    <p class="note" id="eaten"></p>
+    <div class="actions"><button id="away">Send all away</button><button id="regrow">Regrow the crop</button></div>
+  </section>
+  <section>
+    <div class="count"><h2>Fertobots</h2><div role="group" aria-label="How many Fertobots"><button id="fewer" aria-label="One fewer">−</button><output id="count" aria-live="polite">1</output><button id="more" aria-label="One more">+</button></div></div>
+    <div class="bots" id="bots" role="group" aria-label="Choose a Fertobot" hidden></div>
     <div class="seg" role="group" aria-label="What to set on the map">
       <button data-set="gate" aria-pressed="true">Entry point</button><button data-set="spot" aria-pressed="false">Fertobot’s place</button>
     </div>
     <div class="gate">
       <svg id="map" viewBox="-10 -10 52 52" tabindex="0">
         <rect class="crop" x="-10" y="-10" width="52" height="52"/><g id="maize"></g><rect class="path" x="-4.6" y="-4.6" width="41" height="41"/><rect class="field" x="-1.1" y="-1.1" width="34" height="34"/>
-        <path class="reach" id="reach"/><g id="windSign"><g id="windArrow"><path d="M0 5V-3M-2.6-1.4 0-5l2.6 3.6z"/></g><text y="12">Wind</text></g><g id="dots"></g><rect id="post" x="-1.3" y="-1.3" width="2.6" height="2.6"/>
+        <g id="reach"></g><g id="windSign"><g id="windArrow"><path d="M0 5V-3M-2.6-1.4 0-5l2.6 3.6z"/></g><text y="9.5">Wind</text></g><g id="dots"></g><g id="posts"></g>
         <g id="gate"><circle r="8"/><path d="M0 0V-4M-2.7-3.6 0-8l2.7 4.4z"/></g>
       </svg>
       <div aria-live="polite"><p id="mapAt"></p><p class="note" id="mapHow"></p><p class="note" id="mapNote"></p></div>
     </div>
-    <p class="note" id="eaten"></p>
-    <div class="actions"><button id="away">Send all away</button><button id="regrow">Regrow the crop</button></div>
     <label class="check"><input type="checkbox" id="alarm"> Buzzer scares off animals it sees</label>
     <p class="note" id="guard" aria-live="polite"></p>
   </section>
@@ -76,7 +80,7 @@
     <p class="note">Speed changes the sun, soil water and battery. Wind, rain and animals always move in real time.</p>
   </section>
   <section>
-    <h2>In the ground</h2>
+    <h2 id="groundOf">In the ground</h2>
     <div id="soil" role="img" aria-label="Cutaway of the soil with the buried legs"><canvas></canvas></div>
     <p id="water" class="note"></p>
     <label for="depth">Legs dug in <output id="depthOut"></output></label><input type="range" id="depth" min="10" max="55">

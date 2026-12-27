@@ -33,15 +33,15 @@ export function backgroundLevel(wind, rain) {
 let nextId = 1;
 
 export class Animal {
-  /** `home`: where the Fertobot stands. */
-  constructor(key, x, z, heading, rnd, home) {
-    const sp = SPECIES[key]; this.home = home; this.key = key; this.sp = sp; this.id = nextId++; this.rnd = rnd;
+  /** `spots`: where Fertobots stand. */
+  constructor(key, x, z, heading, rnd, spots) {
+    const sp = SPECIES[key]; this.spots = spots; this.key = key; this.sp = sp; this.id = nextId++; this.rnd = rnd;
     this.x = x; this.z = z; this.heading = heading; this.speed = 0; this.turn = 0; this.push = { x: 0, z: 0 };
     this.scale = 0.94 + rnd() * 0.1; this.hip = sp.hip * this.scale;
     this.state = 'enter'; this.t = 0; this.plant = -1; this.eatenKg = 0; this.pull = 0; this.carry = 0;
     this.headUp = 1; this.bite = rnd(); this.fear = 0; this.used = 0; this.sink = 0;
     this.phase = rnd(); this.offsets = [...GAITS.walk]; this.feed = { x, y: 0.5, z }; this.jitter = [0, 0];
-    this.feet = LEGS.map(([end, side], i) => { const p = this.neutral(i); return { end, side, x: p.x, z: p.z, y: groundHeight(p.x, p.z, home), down: true, s: 0, fx: p.x, fz: p.z, fy: 0, lift: 0 }; });
+    this.feet = LEGS.map(([end, side], i) => { const p = this.neutral(i); return { end, side, x: p.x, z: p.z, y: groundHeight(p.x, p.z, spots), down: true, s: 0, fx: p.x, fz: p.z, fy: 0, lift: 0 }; });
   }
   get forward() { return { x: Math.sin(this.heading), z: Math.cos(this.heading) }; }
   /** Point in the body's own axes (side to the left, ahead) to world. */
@@ -49,9 +49,11 @@ export class Animal {
   neutral(i) { const [end, side] = LEGS[i], l = this.sp[end]; return this.world(side * l.x * this.scale, l.j[4][1] * this.scale); }
   get reach() { return this.sp.reach * this.scale; }
   distanceTo(x, z) { return Math.hypot(this.x - x, this.z - z); }
-  /** How far it is from the Fertobot, and which way it lies from there, as a heading. */
-  get distance() { return this.distanceTo(this.home.x, this.home.z); }
-  get bearing() { return Math.atan2(this.x - this.home.x, this.z - this.home.z); }
+  /** Where the nearest Fertobot stands, and how far that is. */
+  get near() { let best = this.spots[0], d = this.distanceTo(best.x, best.z); for (let i = 1; i < this.spots.length; i++) { const s = this.spots[i], q = this.distanceTo(s.x, s.z); if (q < d) { d = q; best = s; } } return best; }
+  get distance() { const s = this.near; return this.distanceTo(s.x, s.z); }
+  /** Which way it lies from a spot, as a heading. */
+  bearing(spot) { return Math.atan2(this.x - spot.x, this.z - spot.z); }
   get gait() { return this.sp.trunk || froude(this.speed, this.hip) < 0.45 ? 'walk' : froude(this.speed, this.hip) < 2.2 ? 'trot' : 'gallop'; }
 
   /** How much of it moves while it stands: its head and legs as it eats, digs or scratches, or only its head as it looks round. */
@@ -84,7 +86,7 @@ export class Animal {
         if (!foot.down) { // lands: stays put until it lifts again
           foot.down = true; foot.lift = 0; const inField = outside(foot.x, foot.z) < 0;
           const su = strength(world.soil.th[0]) * (inField ? 1 : 4); foot.sink = sinkDepth(this.sp, su); this.sink += (foot.sink - this.sink) * 0.5;
-          foot.y = groundHeight(foot.x, foot.z, this.home) - foot.sink; onStep?.(this, foot);
+          foot.y = groundHeight(foot.x, foot.z, this.spots) - foot.sink; onStep?.(this, foot);
         }
         continue;
       }
@@ -93,7 +95,7 @@ export class Animal {
       // Land where the hip will be half-way through the coming time on the ground
       const ahead = v * (left + (duty / Math.max(freq, 0.1)) * 0.5), lx = n.x + f.x * ahead + this.turn * left * (n.z - this.z), lz = n.z + f.z * ahead - this.turn * left * (n.x - this.x);
       const e = s * s * (3 - 2 * s); foot.x = foot.fx + (lx - foot.fx) * e; foot.z = foot.fz + (lz - foot.fz) * e;
-      const ground = groundHeight(foot.x, foot.z, this.home), high = h * (0.07 + 0.1 * clamp(froude(v, h), 0, 1)) + 0.05;
+      const ground = groundHeight(foot.x, foot.z, this.spots), high = h * (0.07 + 0.1 * clamp(froude(v, h), 0, 1)) + 0.05;
       foot.lift = Math.sin(Math.PI * Math.min(1, s * 1.05)); foot.y = Math.max(foot.fy + (ground - foot.fy) * e, ground - 0.02) + high * foot.lift;
     }
   }

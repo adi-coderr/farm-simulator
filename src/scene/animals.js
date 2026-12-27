@@ -113,7 +113,7 @@ class Rig {
 
   pose(dt, time, world) {
     const { a, J, P, Q, data } = this, sp = a.sp, k = a.scale, B = BONES, zf = sp.fore.j[4][1], zh = sp.hind.j[4][1], ease = (rate) => 1 - Math.exp(-dt * rate), t = a.phase * TAU, move = Math.min(1, a.speed / 0.5);
-    const under = (end, ahead) => { const l = a.world(sp[end].x * k, ahead * k), r = a.world(-sp[end].x * k, ahead * k); return (groundHeight(l.x, l.z, world.spot) + groundHeight(r.x, r.z, world.spot)) / 2 - a.sink; };
+    const under = (end, ahead) => { const l = a.world(sp[end].x * k, ahead * k), r = a.world(-sp[end].x * k, ahead * k); return (groundHeight(l.x, l.z, world.spots) + groundHeight(r.x, r.z, world.spots)) / 2 - a.sink; };
     const yF = under('fore', zf), yH = under('hind', zh); if (this.yF === null) { this.yF = yF; this.yH = yH; } this.yF += (yF - this.yF) * ease(9); this.yH += (yH - this.yH) * ease(9);
     this.trot += ((a.gait === 'trot') - this.trot) * ease(6); this.run += ((a.gait === 'gallop') - this.run) * ease(6); const { trot, run } = this, walk = 1 - Math.max(trot, run), hip = sp.hip;
 

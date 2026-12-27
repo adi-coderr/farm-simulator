@@ -19,26 +19,30 @@ class Shelter {
     let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); this.leafy = Float32Array.from({ length: N * N }, () => (rnd() < 0.16 ? 0 : 0.55 + 0.45 * rnd())); this.still = new Float32Array(N * N * 4);
     this.corner = new THREE.Vector2(); this.#lay(-8, -8);
   }
-  /** The Fertobot stands somewhere else now, on levelled soil. */
+  /** Fertobots stand somewhere else now, on levelled soil. */
   place() { this.#lay(this.corner.x, this.corner.y); this.wait = 0; }
   /** Cover another part of the farm: the ground, and the neighbours' maize and crop. */
   #lay(x0, z0) {
     this.corner.set(x0, z0);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, g = groundHeight(x, z, this.world.spot), k = j * N + i, leaf = this.leafy[k], up = outside(x, z) < PATH_WIDTH + 1.25 ? 0 : MAIZE.some((m) => x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1) ? 1.7 * leaf : Math.abs(x / ROW - Math.round(x / ROW)) > 0.18 ? 0.4 * leaf : 0; this.still.set([g + up, -99, g, up ? 1 : 0], k * 4);
+      const x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, g = groundHeight(x, z, this.world.spots), k = j * N + i, leaf = this.leafy[k], up = outside(x, z) < PATH_WIDTH + 1.25 ? 0 : MAIZE.some((m) => x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1) ? 1.7 * leaf : Math.abs(x / ROW - Math.round(x / ROW)) > 0.18 ? 0.4 * leaf : 0; this.still.set([g + up, -99, g, up ? 1 : 0], k * 4);
     }
   }
   #disc(x, z, r, top, under, kind, leafy) {
     const d = this.data, { x: X0, y: Z0 } = this.corner, i0 = Math.max(0, Math.floor((x - r - X0) / CELL)), i1 = Math.min(N - 1, Math.floor((x + r - X0) / CELL)), j0 = Math.max(0, Math.floor((z - r - Z0) / CELL)), j1 = Math.min(N - 1, Math.floor((z + r - Z0) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const dx = X0 + (i + 0.5) * CELL - x, dz = Z0 + (j + 0.5) * CELL - z, q = (dx * dx + dz * dz) / (r * r); if (q > 1) continue; const c = j * N + i, k = c * 4, h = leafy ? d[k + 2] + top * this.leafy[c] * (1 - 0.6 * q) : top - 0.35 * r * q; if (h > d[k]) { d[k] = h; d[k + 1] = under; d[k + 3] = kind; } }
   }
-  update(dt, animals, bot, centre) {
-    if ((this.wait -= dt) > 0) return; this.wait = 0.08; const { world, v, corner } = this, { crop, post } = world, wide = N * CELL, half = wide / 2;
+  update(dt, animals, bots, centre) {
+    if ((this.wait -= dt) > 0) return; this.wait = 0.08; const { world, v, corner } = this, { crop } = world, wide = N * CELL, half = wide / 2;
     if (Math.max(Math.abs(centre.x - corner.x - half), Math.abs(centre.z - corner.y - half)) > half - BOX * 0.5) this.#lay(Math.round((centre.x - half) / CELL) * CELL, Math.round((centre.z - half) / CELL) * CELL); // you have moved on
     this.data.set(this.still); for (let i = 0; i < crop.count; i++) if (Math.abs(crop.x[i] - corner.x - half) < half + 0.4 && Math.abs(crop.z[i] - corner.y - half) < half + 0.4) this.#disc(crop.x[i], crop.z[i], (GAP / 2 + 0.05) * crop.size[i], crop.height(i), -99, 1, true);
     for (const [a, r] of animals.rigs) if (r.legs) for (const [b, k] of [[BONES.hips, 1.15], [BONES.chest, 1.2], [BONES.neckA, 0.8], [BONES.neckB, 0.55], [BONES.head, 0.6]]) { v.copy(r.P[b]).applyMatrix4(r.body); if (b === BONES.hips) { const f = a.forward; for (const s of [-0.9, 0, 0.9]) this.#disc(v.x + f.x * a.sp.hip * s * 0.45, v.z + f.z * a.sp.hip * s * 0.45, a.sp.girth * k * a.scale, v.y + a.sp.girth * 0.75 * a.scale, a.hip * 0.5, 2); } else this.#disc(v.x, v.z, a.sp.girth * k * a.scale, v.y + a.sp.girth * 0.5 * a.scale, v.y - a.sp.girth, 2); }
-    const m = bot.parts.head.matrixWorld, hw = P.panel.width / 2, hd = P.panel.depth / 2; for (let x = -hw; x <= hw + 0.001; x += hw / 10) for (let z = -hd; z <= hd + 0.001; z += hd / 7) { v.set(x, P.panel.thickness / 2, z).applyMatrix4(m); this.#disc(v.x, v.z, 0.05, v.y + 0.004, v.y - 0.33, 3); }
-    if (post.lean < 0.3) { const t = post.place({ x: 0, y: PIPE_TOP, z: 0 }); this.#disc(t.x, t.z, 0.06, t.y, PIPE_BASE, 3); } this.texture.needsUpdate = true;
+    const hw = P.panel.width / 2, hd = P.panel.depth / 2; bots.list.forEach((bot, i) => {
+      const { post, spot } = world.bots[i], m = bot.head.matrixWorld; if (Math.max(Math.abs(spot.x - corner.x - half), Math.abs(spot.z - corner.y - half)) > half + 1) return;
+      for (let x = -hw; x <= hw + 0.001; x += hw / 10) for (let z = -hd; z <= hd + 0.001; z += hd / 7) { v.set(x, P.panel.thickness / 2, z).applyMatrix4(m); this.#disc(v.x, v.z, 0.05, v.y + 0.004, v.y - 0.33, 3); }
+      if (post.lean < 0.3) { const t = post.place({ x: 0, y: PIPE_TOP, z: 0 }); this.#disc(t.x, t.z, 0.06, t.y, PIPE_BASE, 3); }
+    });
+    this.texture.needsUpdate = true;
   }
 }
 
@@ -85,12 +89,13 @@ export class Rainfall {
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide })); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; this.mesh.visible = false; scene.add(this.mesh);
   }
   place() { this.shelter.place(); }
-  update(dt, camera, height, animals, bot) {
+  update(dt, camera, height, animals, bots) {
     const { u, world, wind } = this, R = world.now.rain; this.mesh.visible = R > 0.05; if (!this.mesh.visible) return;
-    const w = world.wind.at(2.5, world.gust), k = 1 - Math.exp(-dt / 0.45); wind.x += (w.x - wind.x) * k; wind.z += (w.z - wind.z) * k; // drops need about half a second to follow a gust
+    const w = world.bot.wind.at(2.5), k = 1 - Math.exp(-dt / 0.45); wind.x += (w.x - wind.x) * k; wind.z += (w.z - wind.z) * k; // drops need about half a second to follow a gust
     u.uWind.value.set(wind.x, wind.z); u.uDrift.value.x = (u.uDrift.value.x + wind.x * dt) % (BOX * 64); u.uDrift.value.y = (u.uDrift.value.y + wind.z * dt) % (BOX * 64); u.uClock.value = (u.uClock.value + dt) % 600; u.uThin.value = mpLambda(R) - mpLambda(WETTEST);
-    const e = camera.matrixWorld.elements, l = Math.hypot(e[8], e[10]) || 1; u.uCentre.value.set(e[12] - (e[8] / l) * BOX * 0.36, 0, e[14] - (e[10] / l) * BOX * 0.36); u.uPx.value = 2 / (camera.projectionMatrix.elements[5] * height); this.shelter.update(dt, animals, bot, u.uCentre.value);
-    const m = bot.parts.head.matrixWorld, { width, depth, thickness } = P.panel; for (const [q, x] of [[u.uEdgeA, -0.47], [u.uEdgeB, 0.47]]) q.value.set(x * width, -thickness / 2, depth / 2 + 0.003).applyMatrix4(m);
-    const caught = Math.max(0, world.post.panelNormal.y) * width * depth * (R / 3.6e6), one = (Math.PI / 6) * (DRIP / 1000) ** 3; u.uDripEvery.value = Math.min(99, (SITES * one) / Math.max(caught, 1e-12)); // seconds between drips at one spot
+    const e = camera.matrixWorld.elements, l = Math.hypot(e[8], e[10]) || 1; u.uCentre.value.set(e[12] - (e[8] / l) * BOX * 0.36, 0, e[14] - (e[10] / l) * BOX * 0.36); u.uPx.value = 2 / (camera.projectionMatrix.elements[5] * height); this.shelter.update(dt, animals, bots, u.uCentre.value);
+    // Water drips from the panel nearest to you
+    const away = (s) => Math.hypot(s.x - e[12], s.z - e[14]), i = world.spots.reduce((p, s, k) => (away(s) < away(world.spots[p]) ? k : p), 0), m = bots.list[i].head.matrixWorld, { width, depth, thickness } = P.panel; for (const [q, x] of [[u.uEdgeA, -0.47], [u.uEdgeB, 0.47]]) q.value.set(x * width, -thickness / 2, depth / 2 + 0.003).applyMatrix4(m);
+    const caught = Math.max(0, world.bots[i].post.panelNormal.y) * width * depth * (R / 3.6e6), one = (Math.PI / 6) * (DRIP / 1000) ** 3; u.uDripEvery.value = Math.min(99, (SITES * one) / Math.max(caught, 1e-12)); // seconds between drips at one spot
   }
 }

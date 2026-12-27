@@ -1,4 +1,5 @@
-// Notes drawn over the scene: arrows for the wind's push, the buzzer, and what the AI finds in the Fertobot's picture.
+// Notes drawn over the scene: arrows for the wind's push, the number of each Fertobot and its buzzer, and what the AI finds
+// in the picture of the one you have chosen.
 import * as THREE from 'three';
 import { GUARD } from '../config.js';
 import { PANEL_Y } from '../physics/post.js';
@@ -7,12 +8,12 @@ const UP = new THREE.Vector3(0, 1, 0), RED = [1.5, 0.13, 0.02], v = new THREE.Ve
 
 export class Overlay {
   constructor({ scene, holder, world, animals }) {
-    Object.assign(this, { scene, holder, world, animals, showForces: true, boxes: new Map() });
+    Object.assign(this, { scene, holder, world, animals, showForces: true, boxes: new Map(), tags: [] });
     const arrow = () => {
       const m = new THREE.MeshBasicMaterial({ fog: false }), g = new THREE.Group(), rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 1, 16).translate(0, 0.5, 0), m), tip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.09, 24).translate(0, 0.045, 0), m);
       g.add(rod, tip); g.visible = false; scene.add(g); return { g, m, rod, tip, F: new THREE.Vector3(), at: new THREE.Vector3(), label: this.#span('force') };
     };
-    this.arrows = { panel: arrow(), pipe: arrow() }; this.buzz = this.#span('buzz'); this.buzz.textContent = 'Buzzer on'; this.frame = document.createElement('div'); this.frame.className = 'frame'; this.frame.hidden = true; holder.append(this.frame);
+    this.arrows = { panel: arrow(), pipe: arrow() }; this.frame = document.createElement('div'); this.frame.className = 'frame'; this.frame.hidden = true; holder.append(this.frame);
   }
   #span(name) { const s = document.createElement('span'); s.className = name; s.hidden = true; this.holder.append(s); return s; }
 
@@ -34,9 +35,13 @@ export class Overlay {
 
   /** After drawing: labels and boxes on top of the picture. */
   update(cam, eye) {
-    const { world, animals, frame, boxes } = this, { guard, post, herd } = world;
+    const { world, animals, frame, boxes } = this, { guard, herd } = world;
     for (const [name, a] of Object.entries(this.arrows)) if (a.g.visible) this.#pin(a.label, a.at, cam, `Wind on ${name} ${a.N < 10 ? a.N.toFixed(1) : a.N.toFixed(0)} N`); else a.label.hidden = true;
-    if (guard.ringing && !eye) { const p = post.place({ x: 0, y: PANEL_Y + 0.1, z: 0 }); this.#pin(this.buzz, w.set(p.x, p.y, p.z), cam); this.buzz.classList.toggle('beep', guard.beeps); } else this.buzz.hidden = true;
+    const { tags } = this, many = world.bots.length > 1; while (tags.length > world.bots.length) tags.pop().remove(); while (tags.length < world.bots.length) tags.push(this.#span('tag'));
+    world.bots.forEach(({ guard: g, post }, i) => {
+      const t = tags[i]; if (eye || !(many || g.ringing)) { t.hidden = true; return; } const p = post.place({ x: 0, y: PANEL_Y + 0.1, z: 0 }), text = [many && i + 1, g.ringing && 'Buzzer on'].filter(Boolean).join(': ');
+      t.classList.toggle('buzz', g.ringing); t.classList.toggle('beep', g.ringing && g.beeps); this.#pin(t, w.set(p.x, p.y, p.z), cam, text);
+    });
     frame.hidden = !eye; if (!eye) return;
     const W = this.holder.clientWidth, H = this.holder.clientHeight, h = Math.min(H, (W * 3) / 4), x0 = (W - (h * 4) / 3) / 2, y0 = (H - h) / 2; frame.style.cssText = `left:${x0}px;top:${y0}px;width:${(h * 4) / 3}px;height:${h}px`;
     for (const [id, b] of boxes) if (guard.state !== 'watching' || !guard.seen.some((s) => s.id === id)) { b.remove(); boxes.delete(id); }

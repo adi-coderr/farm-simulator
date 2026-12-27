@@ -15,11 +15,11 @@ export const U = {
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
 };
 
-/** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobot s / U seconds ago. */
+/** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. */
 export function updateWind(wind, time) {
   const top = wind.U10 * wind.crop.mean(wind.h), stir = wind.U10 * wind.crop.gust(wind.h);
   for (let i = 0; i < N; i++) { const g = wind.gust(((i + 0.5) / N - 0.5) * SPAN, PLANT); gusts[i * 4] = top + g.u * stir; gusts[i * 4 + 1] = g.v * stir; }
-  gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uHome.value.set(wind.spot.x, wind.spot.z); U.uTime.value = time % 1000;
+  gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uHome.value.set(wind.home.x, wind.home.z); U.uTime.value = time % 1000;
 }
 
 /** Things that press plants aside: [{x, z, r, k}], nearest first. */

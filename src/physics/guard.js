@@ -34,7 +34,7 @@ export function inPicture(a, spot) {
 }
 
 export class Guard {
-  constructor(rnd = Math.random) { this.rnd = rnd; this.alarm = false; this.state = 'asleep'; this.t = 0; this.hold = -1; this.next = 0; this.photos = 0; this.seen = []; this.recent = []; this.log = []; this.quiet = 0; this.ringEnd = -1; this.beeps = false; this.motion = false; this.beside = false; }
+  constructor(rnd = Math.random) { this.rnd = rnd; this.alarm = false; this.state = 'asleep'; this.t = 0; this.hold = -1; this.next = 0; this.photos = 0; this.seen = []; this.recent = []; this.log = []; this.quiet = 0; this.ringEnd = -1; this.beeps = false; this.motion = false; this.beside = false; this.views = new WeakMap(); }
   get ringing() { return this.t < this.ringEnd; }
   get cameraOn() { return this.state === 'settling' || this.state === 'watching'; }
   get awake() { return this.state !== 'asleep' && this.state !== 'off'; }
@@ -42,15 +42,16 @@ export class Guard {
   restart() { this.state = 'asleep'; this.hold = this.ringEnd = -1; this.quiet = 0; this.seen = []; this.recent = []; this.motion = this.beeps = this.beside = false; }
   #say(text) { this.log.push(text); if (this.log.length > 40) this.log.shift(); }
 
-  step(dt, world) {
-    this.t += dt; const t = this.t, { herd, light, temp, beta } = world;
-    if (world.battery <= 0 && world.solarW < 0.5) { this.state = 'off'; this.motion = false; this.beeps = false; this.seen = []; return; }
+  /** `bot`: the Fertobot it is in. */
+  step(dt, world, bot) {
+    this.t += dt; const t = this.t, { herd, light, temp, beta } = world, { spot } = bot;
+    if (bot.battery <= 0 && bot.solarW < 0.5) { this.state = 'off'; this.motion = false; this.beeps = false; this.seen = []; return; }
     if (this.state === 'off') this.state = 'asleep';
 
-    const upright = world.post.lean < 0.35; // a fallen sensor faces the ground
+    const upright = bot.post.lean < 0.35; // a fallen sensor faces the ground
     this.motion = false;
     if (upright) for (const a of herd.list) {
-      const d = a.distance, off = Math.abs(wrap(a.bearing - world.spot.yaw)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
+      const d = a.distanceTo(spot.x, spot.z), off = Math.abs(wrap(a.bearing(spot) - spot.yaw)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
       const moving = Math.min(1, a.speed / 0.4 + a.stir); // a still animal is invisible to it
       if (heatSignal(a, d, temp, light.ghi, beta) * moving > THRESHOLD) this.motion = true;
     }
@@ -61,22 +62,22 @@ export class Guard {
     } else if (this.state === 'waking' && t >= this.until) { this.state = 'settling'; this.until = t + K.settleS; this.#say('Motion woke the board: checking for animals');
     } else if (this.state === 'settling' && t >= this.until) { this.state = 'watching'; this.next = t; }
     if (this.state === 'watching') {
-      if (t >= this.next) { this.next = t + K.photoEveryS; this.#photo(world); }
+      if (t >= this.next) { this.next = t + K.photoEveryS; this.#photo(world, bot); }
       if (t > this.hold && !this.ringing) { this.#say(`Motion ended after ${Math.round(t - this.since)} s: ${this.checked} photos checked, animal in ${this.hits}, alarm rang ${this.rings} time${this.rings === 1 ? '' : 's'}`); this.state = 'asleep'; this.seen = []; }
     }
     const was = this.beeps; this.beeps = this.ringing && (t - this.ringStart) % (K.beepOnS + K.beepOffS) < K.beepOnS;
-    if (this.beeps && !was) { this.beepAt = t; herd.hear(world); }
+    if (this.beeps && !was) { this.beepAt = t; herd.hear(world, bot); }
   }
 
-  #photo(world) {
+  #photo(world, { spot, post }) {
     this.photos++; this.checked++; this.beside = false; // beside: an animal is close, but outside the picture
     const now = [], t = this.t;
     for (const a of world.herd.list) {
-      const d = a.distance, part = inPicture(a, world.spot); if (d > 40 || world.post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
+      const d = a.distanceTo(spot.x, spot.z), part = inPicture(a, spot); if (d > 40 || post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
       // The answer differs from animal to animal, slowly with how it stands, and again in every photo
-      a.look = 0.975 * (a.look ?? bell(this.rnd)) + 0.22 * bell(this.rnd);
-      const mean = confidence(a, d, world.contrastAt(d), world.lux, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (a.look + bell(this.rnd)), 0, 0.97);
-      if (c >= 0.25) { a.sure = a.sure ? a.sure + (c - a.sure) * 0.15 : c; now.push({ id: a.id, name: a.sp.seenAs, sure: c, steady: a.sure, t }); }
+      let q = this.views.get(a); if (!q) this.views.set(a, (q = { look: bell(this.rnd), sure: 0 })); q.look = 0.975 * q.look + 0.22 * bell(this.rnd);
+      const mean = confidence(a, d, world.contrastAt(d), world.lux, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (q.look + bell(this.rnd)), 0, 0.97);
+      if (c >= 0.25) { q.sure = q.sure ? q.sure + (c - q.sure) * 0.15 : c; now.push({ id: a.id, name: a.sp.seenAs, sure: c, steady: q.sure, t }); }
     }
     now.sort((a, b) => b.sure - a.sure); const best = now[0], hit = Boolean(best && best.sure >= K.minConfidence);
     this.seen = [...now, ...this.seen.filter((s) => t - s.t < 0.6 && !now.some((q) => q.id === s.id))]; // one missed photo does not make it vanish

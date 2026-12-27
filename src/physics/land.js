@@ -1,4 +1,4 @@
-// The shape of the land, shared by the physics and the picture. (0, 0) is where the Fertobot stands at first, dug in at
+// The shape of the land, shared by the physics and the picture. (0, 0) is where the first Fertobot stands at first, dug in at
 // the north-west corner of the field; the crop runs away to the south (+z) and east (+x). Heights are in metres.
 export const FIELD = { x0: -1.1, z0: -1.1, size: 34 }, ROW = 0.75, RIDGE = 0.12, PATH_Y = -0.055, PATH_WIDTH = 3.5;
 const NEAR = FIELD.x0 - PATH_WIDTH - 1.25, FAR = FIELD.x0 + FIELD.size + PATH_WIDTH + 1.25;
@@ -7,6 +7,7 @@ export const MAIZE = [{ x0: NEAR - 20, x1: NEAR, z0: -4.6, z1: 40, h: 1.8 }, { x
 export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const bump = (x, mid, half) => Math.exp(-(((x - mid) / half) ** 2));
 
+export const APART = 2.2; // metres kept between two Fertobots, so that animals can pass and the sensors see something else
 const EDGE = 1.1, middle = FIELD.x0 + FIELD.size / 2; // the Fertobot is dug in at least this far inside the field
 /**
  * The spot nearest to a point where the Fertobot can stand: inside the field, in a furrow, so between two rows of plants.
@@ -17,6 +18,15 @@ export function standAt(x, z) {
   const lo = FIELD.x0 + EDGE, hi = FIELD.x0 + FIELD.size - EDGE, keep = (t) => Math.min(hi, Math.max(lo, t));
   const X = Math.min(Math.floor(hi / ROW), Math.round(keep(x) / ROW)) * ROW + 0, Z = keep(z) + 0;
   return { x: X, z: Z, yaw: Math.hypot(middle - X, middle - Z) < 3 ? 0 : Math.atan2(middle - X, middle - Z) };
+}
+
+/** Where one more Fertobot is most use: the place farthest from those that stand in the field already. */
+export function standNext(spots) {
+  let best = null, most = -1;
+  for (const u of [0, 1, 0.5, 0.25, 0.75]) for (const w of [0, 1, 0.5, 0.25, 0.75]) { // corners first, then the middle and the sides
+    const p = standAt(FIELD.x0 + u * FIELD.size, FIELD.z0 + w * FIELD.size), d = Math.min(99, ...spots.map((s) => Math.hypot(p.x - s.x, p.z - s.z))); if (d > most + 0.6) { most = d; best = p; }
+  }
+  return best;
 }
 
 /**
@@ -52,11 +62,12 @@ export function standing(mean) {
 /** Metres outside the field's edge; negative inside it. */
 export const outside = (x, z) => Math.max(FIELD.x0 - x, x - FIELD.x0 - FIELD.size, FIELD.z0 - z, z - FIELD.z0 - FIELD.size);
 
-/** Height of the ground, with the Fertobot at `spot`. */
-export function groundHeight(x, z, spot) {
+/** Height of the ground, with Fertobots at `spots`. */
+export function groundHeight(x, z, spots) {
   const d = outside(x, z);
-  if (d < 0.35) { // ridges under the crop rows, level where the stand is dug in
-    const k = smooth(-0.35, 0.2, -d), near = smooth(0.16, 0.42, Math.hypot(x - spot.x, z - spot.z));
+  if (d < 0.35) { // ridges under the crop rows, level where a stand is dug in
+    let close = 1; for (const s of spots) { const dx = x - s.x, dz = z - s.z; if (dx < 0.42 && dx > -0.42 && dz < 0.42 && dz > -0.42) close = Math.min(close, Math.hypot(dx, dz)); }
+    const k = smooth(-0.35, 0.2, -d), near = smooth(0.16, 0.42, close);
     const ridge = 0.5 - 0.5 * Math.cos((2 * Math.PI * x) / ROW);
     const clods = 0.012 * (Math.sin(x * 21 + Math.sin(z * 9) * 2) * Math.sin(z * 17 + x * 5));
     return k * near * ((ridge - 0.35) * RIDGE + clods) + (1 - near) * 0.006 + (1 - k) * PATH_Y;

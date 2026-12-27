@@ -11,9 +11,13 @@ function surface(h) {
 }
 
 export class Wind {
-  /** `stands`: blocks of tall crop { x0, x1, z0, z1, h } that shelter the Fertobot, which is at `spot`. */
-  constructor(cropHeight, rnd = Math.random, stands = [], spot = { x: 0, z: 0 }) {
-    this.spot = spot; this.crop = surface(cropHeight); this.h = cropHeight; this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
+  /**
+   * `stands`: blocks of tall crop { x0, x1, z0, z1, h } that shelter the Fertobots, which are at `spots`. This is the air
+   * over all of them: `lee` is their mean shelter, and gusts are timed at `home`, the middle between them. The wind at one
+   * of them is a LocalWind.
+   */
+  constructor(cropHeight, rnd = Math.random, stands = [], spots = [{ x: 0, z: 0 }]) {
+    this.spots = spots; this.home = { x: 0, z: 0 }; this.moves = 0; this.crop = surface(cropHeight); this.h = cropHeight; this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
     this.U10 = 0; this.fromDeg = 0; this.lee = 0; this.wave = TWO_PI / (ZREF - this.crop.d); this.filters = new Map();
     const lo = Math.log(0.001), step = (Math.log(3) - lo) / (N - 1);
     this.comp = Array.from({ length: N }, (_, i) => {
@@ -23,36 +27,39 @@ export class Wind {
       return { f, au, down, up: Math.sqrt(aw * aw - down * down), av: Math.sqrt(2 * step * (17 * f) / Math.pow(1 + 9.5 * f, 5 / 3)), pu: rnd() * TWO_PI, pv: rnd() * TWO_PI, pw: rnd() * TWO_PI };
     });
   }
-  set(U10, fromDeg) { this.U10 = U10; if (fromDeg !== this.fromDeg || this.sheltered === undefined) { this.fromDeg = fromDeg; this.lee = this.sheltered = this.#shelter(); } }
-  /** The Fertobot stands somewhere else now: find its shelter again. */
-  moved() { this.lee = this.sheltered = this.#shelter(); }
+  set(U10, fromDeg) { this.U10 = U10; if (fromDeg !== this.fromDeg || !this.moves) { this.fromDeg = fromDeg; this.moved(); } }
+  /** The wind has turned, or Fertobots stand somewhere else now: find their shelter again. */
+  moved() {
+    const n = this.spots.length, sum = (f) => this.spots.reduce((s, p) => s + f(p), 0) / n;
+    this.moves++; this.home.x = sum((p) => p.x); this.home.z = sum((p) => p.z); this.lee = sum((p) => this.shelter(p));
+  }
   get uStar() { return this.crop.us * this.U10; }
   /** Unit vector the wind blows towards (+x east, +z south). */
   get dir() { return heading(this.fromDeg); }
-  /** Mean speed that carries the gusts past the Fertobot. */
+  /** Mean speed that carries the gusts across the field. */
   get speed() { return this.mean(ZREF); }
 
   /** 0 in the open, 1 right behind the maize. Wind wanders about 15 degrees to each side, so nearby directions count too. */
-  #shelter() {
+  shelter(spot) {
     let sum = 0, all = 0;
     for (let off = -30; off <= 30; off += 5) {
       const w = Math.exp(-0.5 * (off / 15) ** 2), d = heading(this.fromDeg + off); let far = Infinity; all += w;
-      for (const s of this.stands) far = Math.min(far, upwind(s, d, this.spot));
+      for (const s of this.stands) far = Math.min(far, upwind(s, d, spot));
       if (far < Infinity) sum += w * Math.exp(-far / (RECOVERY * this.tall.h));
     }
     return sum / all;
   }
-  /** Mean speed at height z where the Fertobot stands. */
-  mean(z) { const open = this.crop.mean(z); return this.U10 * (this.lee ? open - this.lee * (open - this.tall.mean(z)) : open); }
+  /** Mean speed at height z. */
+  mean(z, lee = this.lee) { const open = this.crop.mean(z); return this.U10 * (lee ? open - lee * (open - this.tall.mean(z)) : open); }
   /** Strength of the gusts at height z. Behind the maize the air is slower but stirred up by the leaves. */
-  stir(z) { const { crop, tall, lee } = this; return this.U10 * (lee ? (1 - lee) * crop.gust(z) + lee * 0.82 * tall.us * (z >= crop.h ? 1 : crop.inside(z)) : crop.gust(z)); }
+  stir(z, lee = this.lee) { const { crop, tall } = this; return this.U10 * (lee ? (1 - lee) * crop.gust(z) + lee * 0.82 * tall.us * (z >= crop.h ? 1 : crop.inside(z)) : crop.gust(z)); }
 
   step(dt) {
     const k = this.wave * this.speed * dt;
     for (const c of this.comp) { c.pu = (c.pu + c.f * k) % TWO_PI; c.pv = (c.pv + c.f * k) % TWO_PI; c.pw = (c.pw + c.f * k) % TWO_PI; }
   }
   /**
-   * Gust along (u), across (v) and up (w), for a strength of 1, in the air now `upwind` metres before the Fertobot.
+   * Gust along (u), across (v) and up (w), for a strength of 1, in the air now `upwind` metres before `home`.
    * Something `size` metres wide does not feel gusts much smaller than itself as one push (Vickery).
    */
   gust(upwind = 0, size = 0) {
@@ -62,10 +69,20 @@ export class Wind {
     return { u, v, w };
   }
   /** Wind vector at height z, given a gust sample (y is up). */
-  at(z, g = this.gust()) {
-    const s = this.stir(z), d = this.dir, u = this.mean(z) + g.u * s, v = g.v * s;
+  at(z, g = this.gust(), lee = this.lee) {
+    const s = this.stir(z, lee), d = this.dir, u = this.mean(z, lee) + g.u * s, v = g.v * s;
     return { x: d.x * u - d.z * v, y: g.w * s, z: d.z * u + d.x * v };
   }
+}
+
+/** The wind where one Fertobot stands: the gusts that cross the whole field, sooner or later than elsewhere, and its own shelter. */
+export class LocalWind {
+  constructor(wind, spot) { this.wind = wind; this.spot = spot; this.seen = -1; this.shade = 0; }
+  get lee() { const { wind } = this; if (this.seen !== wind.moves) { this.seen = wind.moves; this.shade = wind.shelter(this.spot); } return this.shade; }
+  get speed() { return this.wind.speed; }
+  mean(z) { return this.wind.mean(z, this.lee); }
+  gust(upwind = 0, size = 0) { const { dir, home } = this.wind, { x, z } = this.spot; return this.wind.gust(upwind - (x - home.x) * dir.x - (z - home.z) * dir.z, size); }
+  at(z, g = this.gust()) { return this.wind.at(z, g, this.lee); }
 }
 
 const heading = (fromDeg) => { const a = (fromDeg * Math.PI) / 180; return { x: -Math.sin(a), z: Math.cos(a) }; };

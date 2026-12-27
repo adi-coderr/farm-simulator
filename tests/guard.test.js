@@ -38,5 +38,5 @@ test('camera: night and thick fog blind it', () => {
 test('camera sees 55 degrees, the motion sensor 110: a cow standing to one side wakes it but is not in the picture', () => {
   const w = world(), a = w.herd.add('cow'), at = (turn) => { const b = w.spot.yaw + turn; a.x = Math.sin(b) * 4.5; a.z = Math.cos(b) * 4.5; a.heading = b; };
   at(0); assert.equal(inPicture(a, w.spot), 1); at(0.75); assert.equal(inPicture(a, w.spot), 0);
-  for (let i = 0; i < 400; i++) { at(0.75); a.state = 'eat'; a.speed = 0.4; w.guard.step(0.02, w); } assert.equal(w.guard.state, 'watching'); assert.deepEqual([w.guard.seen.length, w.guard.beside], [0, true]);
+  for (let i = 0; i < 400; i++) { at(0.75); a.state = 'eat'; a.speed = 0.4; w.guard.step(0.02, w, w.bot); } assert.equal(w.guard.state, 'watching'); assert.deepEqual([w.guard.seen.length, w.guard.beside], [0, true]);
 });

@@ -9,9 +9,9 @@ test('air temperature follows the seasons', () => {
   near(at(355, 12), 23, 2.5, 'December noon'); near(at(355, 3), 12, 2.5, 'December night'); near(at(140, 14), 41, 2.5, 'May afternoon'); near(at(210, 14), 29.5, 2.5, 'July afternoon');
 });
 for (const name of Object.keys(PRESETS)) test(`${name}: one whole day stays finite, and charging respects the battery`, () => {
-  const w = new World({ rnd: seeded(9), hour: 5 }); w.target = { ...PRESETS[name] }; w.timeScale = 600; const start = w.battery; let peak = 0, charge = 0;
-  for (let i = 0; i < 24 * 3600 / 12; i++) { w.step(0.02); peak = Math.max(peak, w.solarW); charge = Math.max(charge, w.chargeW); assert.ok(w.battery <= POWER.batteryWh + 1e-9); }
-  for (const x of [w.temp, w.battery, w.post.lean, w.poa, w.soil.stored, w.humidity, w.lux]) assert.ok(Number.isFinite(x));
+  const w = new World({ rnd: seeded(9), hour: 5 }); w.target = { ...PRESETS[name] }; w.timeScale = 600; const start = w.bot.battery; let peak = 0, charge = 0;
+  for (let i = 0; i < 24 * 3600 / 12; i++) { w.step(0.02); peak = Math.max(peak, w.bot.solarW); charge = Math.max(charge, w.bot.chargeW); assert.ok(w.bot.battery <= POWER.batteryWh + 1e-9); }
+  for (const x of [w.temp, w.bot.battery, w.post.lean, w.bot.poa, w.soil.stored, w.humidity, w.lux]) assert.ok(Number.isFinite(x));
   assert.ok(charge <= POWER.maxChargeC * POWER.batteryWh, `charged at ${charge} W`);
-  if (name === 'sun') { assert.ok(w.battery > start); assert.ok(peak > 25 && peak < 50, `peak ${peak} W`); }
+  if (name === 'sun') { assert.ok(w.bot.battery > start); assert.ok(peak > 25 && peak < 50, `peak ${peak} W`); }
 });

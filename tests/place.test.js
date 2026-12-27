@@ -12,7 +12,7 @@ const CORNERS = { 'north-west': [0, 0], 'north-east': [40, -9], 'south-east': [4
 test('place: always inside the field, between two rows, looking across it', () => {
   for (let x = -9; x < 45; x += 2.3) for (let z = -9; z < 45; z += 2.9) {
     const s = standAt(x, z); assert.ok(outside(s.x, s.z) < -1.09, `${s.x}, ${s.z} is too near the edge`); near(Math.cos((2 * Math.PI * s.x) / 0.75), 1, 1e-9, 'in a furrow');
-    assert.ok(outside(s.x + Math.sin(s.yaw) * 7, s.z + Math.cos(s.yaw) * 7) < 0, 'the sensor looks into the field'); near(groundHeight(s.x, s.z, s), 0.006, 0.002, 'levelled soil');
+    assert.ok(outside(s.x + Math.sin(s.yaw) * 7, s.z + Math.cos(s.yaw) * 7) < 0, 'the sensor looks into the field'); near(groundHeight(s.x, s.z, [s]), 0.006, 0.002, 'levelled soil');
   }
   near(standAt(0, 0).yaw, Math.PI / 4, 1e-9, 'south-east from the first corner');
 });
@@ -25,12 +25,12 @@ test('wind: the maize shelters the side of the field it stands on', () => {
   assert.ok(at(0, 270) < 0.6 * at(0, 90), 'west side, west wind'); assert.ok(at(32, 90) < 0.6 * at(32, 270), 'east side, east wind'); assert.ok(at(16, 270) > at(0, 270), 'less shelter in the middle');
 });
 test('solar: at noon in December a panel looking north gets much less than one looking south, and in June about the same', () => {
-  const watts = (z, dayOfYear) => { const w = make(16, z, { hour: 12, dayOfYear }); w.step(0.02); return w.poa; };
+  const watts = (z, dayOfYear) => { const w = make(16, z, { hour: 12, dayOfYear }); w.step(0.02); return w.bot.poa; };
   assert.ok(watts(32, 355) < 0.65 * watts(0, 355)); near(watts(32, 172) / watts(0, 172), 1, 0.06);
 });
 test('moved: stands upright again on its own ground, falls and is pushed there, and plants stand on the soil', () => {
   const w = make(0, 0); w.post.phi.x = w.post.top.x = 1.2; w.place(20, 9); assert.equal(w.post.fallen, false); const { spot } = w, foot = w.post.place({ x: 0, y: 0, z: 0 }); near(foot.x, spot.x, 1e-9); near(foot.z, spot.z, 1e-9);
-  for (let i = 0; i < w.crop.count; i += 7) near(w.crop.y[i], groundHeight(w.crop.x[i], w.crop.z[i], spot) - 0.01, 1e-6);
+  for (let i = 0; i < w.crop.count; i += 7) near(w.crop.y[i], groundHeight(w.crop.x[i], w.crop.z[i], [spot]) - 0.01, 1e-6);
   w.post.phi.x = w.post.top.x = 1.2; w.step(0.02); let flat = 0; for (let i = 0; i < w.crop.count; i++) if (w.crop.flat[i] > 0) { flat++; assert.ok(Math.hypot(w.crop.x[i] - spot.x, w.crop.z[i] - spot.z) < PANEL_Y + 1, 'flattens only the crop beside it'); } assert.ok(flat > 0);
 });
 test('moved onto an animal: goes in further along the row, and stays standing', () => {

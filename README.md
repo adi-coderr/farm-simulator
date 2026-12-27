@@ -13,13 +13,19 @@ npm run build   # makes a website in dist/ to put online
 
 The sizes, weights, battery and panel values were estimated from product pictures. Each is marked `(est.)` in `src/config.js`. Replace them with real numbers: the model and the physics both use that file. Treat the wind and soil limits as a guide until you have done that and tested a real post in your soil.
 
-## Where the Fertobot stands
+## How many Fertobots
 
-It starts in the north-west corner of the field. To move it, press **Fertobot’s place** above the small map, then tap or drag on the map. It is dug in between two rows of plants, at least 1.1 m from the edge, and always looks across the field (in the middle it looks south). Everything follows it: the sensor, the camera, shelter from the wind, the light on the panel, and how the animals avoid it.
+Press **+** or **−** next to **Fertobots** to have 1 to 12 in the field. A new one goes to the free place furthest from the others, and you can move it from there. **−** takes away the one you added last.
+
+Each works by itself, with its own hold in the soil, wind, panel, battery, sensor, camera and buzzer. The numbered buttons show what each is doing. Press a number, or click a Fertobot in the picture, to choose it: the readings, the views, the depth and tilt sliders, **Push it** and **Set upright again** are then about that one. The buzzer switch is for all of them.
+
+## Where a Fertobot stands
+
+The first one starts in the north-west corner of the field. To move the chosen one, press **Fertobot’s place** above the small map, then tap or drag on the map. It is dug in between two rows of plants, at least 1.1 m from the edge, and always looks across the field (in the middle it looks south). Two Fertobots stand at least 2.2 m apart. Everything follows it: the sensor, the camera, shelter from the wind, the light on the panel, and how the animals avoid it.
 
 The panel faces the same way as the camera. On the south side of the field both look north, so the panel makes much less power in winter.
 
-Animals walk in beside the Fertobot until you choose an entry point yourself.
+Animals walk in beside the first Fertobot until you choose an entry point yourself.
 
 ## Animals
 
@@ -67,6 +73,8 @@ These parts are estimates, to be replaced when you have tests on the real produc
 ## Simplifications
 
 - The soil has one moisture for each depth, the same under ridges and furrows. The slope and roughness of the furrows, and how much water the clods hold back, are estimates in `src/physics/soil.js`.
+- All Fertobots stand in the same soil with the same moisture. A gust reaches them one after the other, but it is equally strong everywhere across the wind, apart from shelter.
+- The Fertobots do not talk to each other. Each one only knows what its own sensor and camera notice.
 - One soil type (loam) and one site (23° N, 78° E), both changeable in the code.
 - About one raindrop in 60 is drawn (fewer on phones). Sizes and speeds are realistic, and the soil gets the full rainfall.
 - Only the maize shelters the Fertobot. The trees and the farmhouse do not slow the wind.
