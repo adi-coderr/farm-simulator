@@ -8,7 +8,7 @@ import { FIELD, MAIZE, standAt } from './land.js';
 import { Soil, et0 } from './soil.js';
 import { PANEL_Y, Post, SPREAD } from './post.js';
 import { Crop } from './crop.js';
-import { Herd } from './animals.js';
+import { Herd } from './herd.js';
 import { Guard } from './guard.js';
 
 export const PRESETS = {

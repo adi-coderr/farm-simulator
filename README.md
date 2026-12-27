@@ -25,6 +25,17 @@ Animals walk in beside the Fertobot until you choose an entry point yourself.
 
 Cow, goat, wild boar, nilgai, spotted deer and elephant. Press **Entry point** and tap the small map to choose where on the edge of the field they walk in. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints.
 
+No two visits are the same. Each animal has its own character (bold or careful, restless or slow) and decides for itself, at random moments:
+
+- It stops at the edge to look before it steps in.
+- It takes a few bites from one plant and many from the next, then moves on to another part of the field.
+- It looks up and round: at the Fertobot, at another animal, or at nothing special. Its own kind often look up with it.
+- It licks itself, rests, or takes fright and runs a few metres. A wild boar digs with its snout, and an elephant smells the air with its trunk.
+- Now and then one walks over to look at the Fertobot, but does not touch it.
+- In heavy rain it stands with its back to the wind.
+
+How often each kind does this is in `ways` in `src/animals/species.js`. How often a nilgai and a cow look up comes from field studies (Bayani and Watve 2016, Kluever et al. 2008). The values marked est. are estimates.
+
 The Fertobot reacts as `esp32_wifi_cam.ino` does: it sleeps, wakes when the motion sensor feels warmth moving, checks 4 photos a second, and needs two photos in a row with an animal before the buzzer rings for 5 seconds. The buzzer is switched off at first, so that the animals can eat. The motion sensor reaches about 7 m, so animals that enter further away are not noticed until they come near.
 
 These parts are estimates, to be replaced when you have tests on the real product:
@@ -49,7 +60,8 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Standing, bending or falling | Bending pipe on yielding soil: it sways, stays bent if overloaded, works loose and falls | `physics/post.js` |
 | Soil water and strength | Richards equation for loam, puddles, run-off, FAO-56 evaporation; wet soil holds less | `physics/soil.js` |
 | Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/world.js` |
-| Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js` |
+| Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
+| Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
 | Motion sensor, camera and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
 
 ## Simplifications

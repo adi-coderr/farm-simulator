@@ -51,7 +51,7 @@ export class Guard {
     this.motion = false;
     if (upright) for (const a of herd.list) {
       const d = a.distance, off = Math.abs(wrap(a.bearing - world.spot.yaw)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
-      const moving = Math.min(1, a.speed / 0.4 + (a.state === 'eat' ? 0.3 : 0)); // a still animal is invisible to it
+      const moving = Math.min(1, a.speed / 0.4 + a.stir); // a still animal is invisible to it
       if (heatSignal(a, d, temp, light.ghi, beta) * moving > THRESHOLD) this.motion = true;
     }
     if (this.motion) this.hold = t + K.motionHoldS;

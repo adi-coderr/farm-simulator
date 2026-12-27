@@ -23,6 +23,12 @@ export class Crop {
   height(i) { return SITE.cropHeight * this.size[i] * (1 - 0.65 * this.eaten[i]) * (1 - 0.75 * this.flat[i]); }
   /** The plant with the lowest cost, or -1. cost(i) returns Infinity to skip one. */
   pick(cost) { let best = -1, low = Infinity; for (let i = 0; i < this.count; i++) { const c = cost(i); if (c < low) { low = c; best = i; } } return best; }
+  /** Share of the crop still standing uneaten round a point, 0 to 1. */
+  fresh(x, z) {
+    const row = Math.round((x - this.firstRow) / ROW), col = Math.round((z - this.firstZ) / GAP); let sum = 0, n = 0;
+    for (let a = row - 1; a <= row + 1; a++) for (let b = col - 2; b <= col + 2; b++) { const i = a * this.perRow + b; if (a < 0 || b < 0 || b >= this.perRow || i >= this.count) continue; sum += (1 - this.eaten[i]) * (1 - this.flat[i]); n++; }
+    return n ? sum / n : 0;
+  }
   /** Take a mouthful. Returns the kilograms actually removed. */
   bite(i, kg) {
     const mass = PLANT_KG * this.size[i], got = Math.min(kg, mass * (1 - this.eaten[i]));

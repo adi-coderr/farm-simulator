@@ -18,7 +18,8 @@ const press = (sel, on) => document.querySelectorAll(sel).forEach((b) => b.setAt
 let held = null; // slider being dragged: do not move it from under the finger
 
 const PICTURES = import.meta.glob('./animals/pictures/*.webp', { eager: true, query: '?url', import: 'default' });
-const DOING = { enter: 'walking in', walk: 'eating', eat: 'eating', flee: 'running away', leave: 'walking away' };
+const DOING = { enter: 'walking in', walk: 'eating', eat: 'eating', roam: 'moving on', visit: 'curious', root: 'digging', groom: 'licking itself', rest: 'resting', dash: 'startled', flee: 'running away', leave: 'walking away' };
+const doing = (x) => (x.lookFor > 0 && x.state !== 'dash' ? 'looking round' : DOING[x.state]);
 const cap = (t) => t[0].toUpperCase() + t.slice(1), a = (word) => `${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word}`, weight = (kg) => (kg < 0.995 ? `${Math.round(kg * 1000)} g` : `${kg.toFixed(kg < 9.95 ? 1 : 0)} kg`);
 
 /** One button for each kind of animal: its picture, its name and what it is doing now. */
@@ -155,7 +156,7 @@ function guardSays({ guard, herd }) {
 
 function animalsNow({ herd, crop }) {
   for (const b of $('animals').children) {
-    const doing = herd.list.filter((x) => x.key === b.dataset.animal).map((x) => DOING[x.state]), n = doing.length, same = new Set(doing).size === 1, text = !n ? (herd.full ? 'Field is full' : 'Send in') : same ? (n > 1 ? `${n} ${doing[0]}` : cap(doing[0])) : `${n} in the field`;
+    const now = herd.list.filter((x) => x.key === b.dataset.animal).map(doing), n = now.length, same = new Set(now).size === 1, text = !n ? (herd.full ? 'Field is full' : 'Send in') : same ? (n > 1 ? `${n} ${now[0]}` : cap(now[0])) : `${n} in the field`;
     if (b.lastChild.textContent !== text) b.lastChild.textContent = text; b.classList.toggle('here', n > 0); b.disabled = herd.full;
   }
   const dots = $('dots'); while (dots.childElementCount > herd.list.length) dots.lastChild.remove(); while (dots.childElementCount < herd.list.length) dots.append(document.createElementNS('http://www.w3.org/2000/svg', 'circle'));

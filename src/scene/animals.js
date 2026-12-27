@@ -79,12 +79,15 @@ function coat(model, tex, fur) {
   });
 }
 
+/** The neck as an animal licks its side: how far each part turns away from straight ahead, and how steeply it rises. */
+const LICK = [[0.75, 1.75, 2.6], [0.1, -0.05, -0.45]];
+
 /** One animal's skeleton and meshes. */
 class Rig {
   constructor(a, parent) {
     this.a = a; this.parent = parent; this.version = 0; const n = BONES.count; this.bones = Array.from({ length: n }, () => new THREE.Bone()); this.skeleton = new THREE.Skeleton(this.bones, this.bones.map(() => new THREE.Matrix4()));
     this.P = Array.from({ length: n }, () => V()); this.Q = Array.from({ length: n }, () => new THREE.Quaternion()); this.body = new THREE.Matrix4(); this.inv = new THREE.Matrix4(); this.meshes = {}; this.seed = (a.id * 7.31) % 10;
-    this.yF = this.yH = null; this.trot = this.run = this.lean = this.yaw = this.alert = 0; this.stiff = 1; this.flick = [0, 0]; this.nextFlick = 1; this.show = 0; this.mouth = V(); this.tip = V();
+    this.yF = this.yH = null; this.trot = this.run = this.lean = this.yaw = this.alert = 0; this.stiff = 1; this.flick = [0, 0]; this.nextFlick = 1; this.curl = []; this.bend = this.lick = this.lickSide = this.smell = this.grab = this.chew = this.swish = 0; this.shook = -9; this.nextShake = 6 + 30 * Math.random(); this.nextSwish = 0; this.swishTo = 0.2; this.mouth = V(); this.tip = V();
   }
   /** Take the newest body the workers have made. */
   dress(model, coats) {
@@ -147,43 +150,52 @@ class Rig {
 
   #head(dt, time, world, w, pull, local) {
     const { a, J, Q, P, neck, data } = this, B = BONES, sp = a.sp, ease = (r) => 1 - Math.exp(-dt * r), t = a.phase * TAU, move = Math.min(1, a.speed / 0.5), base = this.#at(B.chest, J[B.neckA], V()), scared = a.state === 'flee';
-    // Looking round: toward the Fertobot when it has made a noise, otherwise here and there
-    const toPost = wrap(a.bearing + Math.PI - a.heading), idle = 0.55 * Math.sin(time * 0.43 + this.seed * 3) + 0.35 * Math.sin(time * 0.91 + this.seed), want = a.state === 'eat' ? (a.fear > 0.05 ? clamp(toPost, -1.1, 1.1) : idle) : clamp(a.turn * 0.55, -0.6, 0.6) + idle * 0.12;
-    this.yaw += (want - this.yaw) * ease(2.6); this.alert += ((a.state === 'eat' && a.headUp > 0.6 ? 1 : 0) - this.alert) * ease(3);
+    // Looking round: the head turns quickly to what caught its eye (physics/behaviour.js) and stays on it, until something else does
+    const see = a.gaze ? wrap(Math.atan2(a.gaze.x - a.x, a.gaze.z - a.z) - a.heading) : 0, want = a.gaze ? (Math.abs(see) > 2.6 ? Math.sign(this.yaw || see) : Math.sign(see)) * Math.min(Math.abs(see), 1.25) : clamp(a.turn * 0.55, -0.6, 0.6) + a.idle, alert = a.headUp > 0.6 && (a.lookFor > 0 || a.state === 'visit' || a.edge > 0);
+    this.yaw += (want - this.yaw) * ease(a.gaze && !sp.trunk ? 5.5 : 2.6); this.alert += ((alert ? 1 : 0) - this.alert) * ease(4);
+    // Flies: every now and then it shakes its head
+    if (time > this.nextShake) { this.nextShake = time + (8 - 50 * Math.log(1 - Math.random())) * (world.now.rain > 2 ? 0.3 : 1); if (!scared && a.headUp > 0.5 && !a.lick) this.shook = time; } const since = (time - this.shook) / (sp.trunk ? 2.4 : 0.9), shake = since < 1 ? Math.sin(since * TAU * (sp.trunk ? 2 : 4.5)) * Math.sin(since * Math.PI) * (sp.trunk ? 0.1 : 0.3) : 0;
     const stoop = { cow: 0.2, goat: 0.1, boar: 0.06, nilgai: 0.16, chital: 0.12, elephant: 0.03 }[a.key] * (1 - this.alert), nod = move * 0.045 * Math.sin(2 * t + 0.9) + this.run * 0.09 * Math.sin(t), share = [0.28, 0.32, 0.4];
-    const pitch = neck.map((n, i) => n.a + (i < 2 ? -stoop - nod + (scared ? -0.3 : 0) : nod * 0.6 + stoop * 0.35 + (scared ? 0.22 : 0)) + Math.sin(time * 0.9 + this.seed) * 0.012), yaw = share.map((f) => this.yaw * f);
+    const pitch = neck.map((n, i) => n.a + (i < 2 ? -stoop - nod + (scared ? -0.3 : 0) : nod * 0.6 + stoop * 0.35 + (scared ? 0.22 : 0)) + Math.sin(time * 0.9 + this.seed) * 0.012), yaw = share.map((f) => this.yaw * f + shake * f * 0.5);
     if (w > 0) { // reach down to the plant: head pointing down as steeply as the neck allows, neck arched
       const m = local(a.feed, V()), [l1, l2, l3] = neck.map((n) => n.l), arm = (l1 + l2) * 0.985; m.y += pull * 0.05 * sp.hip + 0.012 * Math.sin(a.bite * TAU * 2); m.z -= pull * 0.075 * sp.hip; m.x += pull * 0.03 * Math.sin(this.seed + Math.floor(time / 2.3)); m.sub(base);
-      const R = Math.hypot(m.x, m.z), turn = Math.atan2(m.x, m.z), away = (q) => Math.hypot(R - l3 * Math.cos(q), m.y - l3 * Math.sin(q)); let down = -1.3, flat = Math.atan2(m.y, R); const short = Math.max(0, away(flat) - arm);
+      this.bend += (clamp(Math.atan2(m.x, m.z), -1.2, 1.2) - this.bend) * (w < 0.05 ? 1 : ease(9)); const R = Math.max(0.12, Math.hypot(m.x, m.z)), turn = this.bend, away = (q) => Math.hypot(R - l3 * Math.cos(q), m.y - l3 * Math.sin(q)); let down = -1.3, flat = Math.atan2(m.y, R); const short = Math.max(0, away(flat) - arm);
       if (away(down) > arm) { for (let n = 0; n < 12; n++) { const q = (down + flat) / 2; if (away(q) > arm) down = q; else flat = q; } down = flat; } else if (away(down) < arm * 0.86) { let tuck = -1.9; for (let n = 0; n < 10; n++) { const q = (down + tuck) / 2; if (away(q) < arm * 0.86) down = q; else tuck = q; } } // too near: draws its nose back
       const px = R - l3 * Math.cos(down), py = m.y - l3 * Math.sin(down), d = Math.min(arm, Math.hypot(px, py)), line = Math.atan2(py, px), first = line + Math.acos(clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1)), aim = [first, Math.atan2(d * Math.sin(line) - l1 * Math.sin(first), d * Math.cos(line) - l1 * Math.cos(first)), down];
       for (let i = 0; i < 3; i++) { pitch[i] = mix(pitch[i], aim[i], w); yaw[i] = mix(yaw[i], turn, w); }
       this.lean += (clamp(this.lean + (short / Math.max(0.3, base.z)) * 0.9 - (short ? 0 : 0.02), 0, 0.2) * w - this.lean) * ease(3.5);
     } else this.lean *= 1 - ease(3);
-    let p = base; [B.neckA, B.neckB, B.head].forEach((b, i) => { q1.setFromAxisAngle(AXIS.y, yaw[i]).multiply(q2.setFromAxisAngle(AXIS.x, neck[i].a - pitch[i])); this.#place(b, p, q1); p = v2.copy(neck[i].d).applyQuaternion(q1).add(P[b]).clone(); }); this.mouth.copy(p);
+    // Licks its side: the neck bends right round, and the head works up and down
+    this.lick += ((a.lick ? 1 : 0) - this.lick) * ease(a.lick ? 2.6 : 3.4); if (a.lick) this.lickSide = a.lick; if (this.lick > 0.003) { const l = smooth(0, 1, this.lick), rub = Math.sin(time * 5.1 + this.seed), [turns, slopes] = LICK; for (let i = 0; i < 3; i++) { yaw[i] = mix(yaw[i], this.lickSide * (turns[i] + (i === 2 ? 0.1 * rub : 0)), l); pitch[i] = mix(pitch[i], slopes[i] + (i === 2 ? 0.14 * rub : 0), l); } }
+    // Muscles have their limits: no part of the neck turns faster than this
+    const was = (this.held ??= [...pitch, ...yaw]), most = dt * (sp.trunk ? 1.2 : scared || shake ? 9 : 5); [pitch, yaw].forEach((set, k) => { for (let i = 0; i < 3; i++) set[i] = was[k * 3 + i] += clamp(set[i] - was[k * 3 + i], -most, most); });
+    let p = base; [B.neckA, B.neckB, B.head].forEach((b, i) => { q1.setFromAxisAngle(AXIS.y, yaw[i]).multiply(q2.setFromAxisAngle(AXIS.x, neck[i].a - pitch[i])); if (i === 2 && shake) q1.multiply(q2.setFromAxisAngle(AXIS.z, shake)); this.#place(b, p, q1); p = v2.copy(neck[i].d).applyQuaternion(q1).add(P[b]).clone(); }); this.mouth.copy(p);
     // Jaw: opens to take a bite, then chews
-    const eating = a.state === 'eat' && a.t > 0.2, chew = eating || a.eatenKg > 0.02, c = time * (sp.mass > 150 ? 7.2 : 11) + this.seed; let open = chew ? 0.05 + 0.05 * Math.sin(c) : 0; if (eating && w > 0.6 && !sp.trunk) open = a.bite < 0.36 ? 0.3 * Math.sin(Math.PI * smooth(0, 0.36, a.bite)) : a.bite > 0.6 ? open : 0; if (sp.trunk) open = 0.04 + 0.3 * smooth(0.44, 0.52, a.bite) * (1 - smooth(0.6, 0.68, a.bite)) + (a.eatenKg > 0 ? 0.035 * (1 + Math.sin(time * 5)) : 0);
-    q1.copy(Q[B.head]).multiply(q2.setFromAxisAngle(AXIS.y, chew ? 0.055 * Math.cos(c) : 0)).multiply(q2.setFromAxisAngle(AXIS.x, open)); this.#place(B.jaw, this.#at(B.head, J[B.jaw], V()), q1);
+    const eating = a.state === 'eat' && a.t > 0.2; this.chew += (((eating || a.fed < 7 || (a.state === 'rest' && sp.mass !== 80)) && !scared && a.fear <= 0.05 && !(this.alert > 0.5 && a.fed > 2.5) ? 1 : 0) - this.chew) * ease(5); const chew = this.chew, c = time * (sp.mass > 150 ? 7.2 : 11) + this.seed; let open = chew * (0.05 + 0.05 * Math.sin(c)); if (eating && w > 0.6 && !sp.trunk) open = a.bite < 0.36 ? 0.3 * Math.sin(Math.PI * smooth(0, 0.36, a.bite)) : a.bite > 0.6 ? open : 0; if (sp.trunk) open = 0.04 + 0.3 * smooth(0.44, 0.52, a.bite) * (1 - smooth(0.6, 0.68, a.bite)) + chew * 0.035 * (1 + Math.sin(time * 5));
+    q1.copy(Q[B.head]).multiply(q2.setFromAxisAngle(AXIS.y, chew * 0.055 * Math.cos(c))).multiply(q2.setFromAxisAngle(AXIS.x, open)); this.#place(B.jaw, this.#at(B.head, J[B.jaw], V()), q1);
     // Ears: flick now and then; an elephant fans itself, faster in the heat
     if (time > this.nextFlick) { this.nextFlick = time + 0.6 + ((Math.sin(time * 91 + this.seed) + 1) / 2) * 3.2; this.flick[Math.sin(time * 57) > 0 ? 0 : 1] = time; }
     for (const [i, b, side] of [[0, B.earL, 1], [1, B.earR, -1]]) { const u = (time - this.flick[i]) / 0.32, f = u < 1 ? Math.sin(u * Math.PI * 3) * (1 - u) * 0.45 : 0, fan = sp.trunk ? 0.2 + 0.26 * Math.sin(time * (1.1 + 0.06 * clamp(world.temp - 20, 0, 20)) + this.seed) : 0; q1.copy(Q[B.head]).multiply(q2.setFromAxisAngle(AXIS.y, -side * (f * 0.7 + fan + (scared ? -0.35 : 0)))).multiply(q2.setFromAxisAngle(AXIS.z, side * f * 0.6)); this.#place(b, this.#at(B.head, J[b], V()), q1); }
-    if (this.trunk) this.#bendTrunk(time, local);
+    if (this.trunk) this.#bendTrunk(dt, time, local);
   }
 
   /** The trunk keeps its length: it follows a smooth curve from the face to wherever its tip has to be. */
-  #bendTrunk(time, local) {
-    const { a, J, P, Q, trunk, long } = this, B = BONES, q = Q[B.head], root = this.#at(B.head, J[B.trunk], V()), eat = a.state === 'eat' && a.headUp < 0.35, b = a.bite, sway = Math.sin(time * 0.8 + this.seed), hang = this.#at(B.head, this.hang, V()).add(V(0.09 * sway, 0.06, 0.05 * Math.sin(time * 0.63) + 0.05 * Math.sin(a.phase * TAU * 2) * Math.min(1, a.speed)));
+  #bendTrunk(dt, time, local) {
+    const { a, J, P, Q, trunk, long } = this, B = BONES, q = Q[B.head], root = this.#at(B.head, J[B.trunk], V()), eat = (this.grab += ((a.state === 'eat' && a.headUp < 0.35 ? 1 : 0) - this.grab) * (1 - Math.exp(-dt * 2.6))) * (1 - smooth(0, 0.3, this.smell)), b = a.bite, sway = Math.sin(time * 0.8 + this.seed), hang = this.#at(B.head, this.hang, V()).add(V(0.09 * sway, 0.06, 0.05 * Math.sin(time * 0.63) + 0.05 * Math.sin(a.phase * TAU * 2) * Math.min(1, a.speed)));
     const plant = local(a.feed, V()), mouth = this.#at(B.head, V(0, 1.7, 1.62), V()); plant.y = Math.max(plant.y - 0.16, 0.12);
-    const out = eat ? smooth(0, 0.22, b) * (1 - smooth(0.33, 0.52, b)) : 0, up = eat ? smooth(0.33, 0.54, b) * (1 - smooth(0.64, 0.92, b)) : 0; this.near = mix(this.near ?? 0, 1, 0.1);
-    const tip = hang.clone().lerp(plant, out).lerp(mouth, up); tip.z += 0.42 * Math.sin(Math.PI * up) + 0.1 * Math.sin(Math.PI * out); // swings forward on the way, never through the legs
-    const way = V(0, -0.93, 0.37).applyQuaternion(q), end = V(0, -1, 0.06 + 0.1 * sway * (1 - out)).lerp(V(0, -0.5, -0.86), out * 0.8).lerp(V(0, 0.75, -0.66), up).normalize(), pts = (m) => [root, root.clone().addScaledVector(way, m), tip.clone().addScaledVector(end, -m), tip];
+    const out = eat * smooth(0, 0.22, b) * (1 - smooth(0.33, 0.52, b)), up = eat * smooth(0.33, 0.54, b) * (1 - smooth(0.64, 0.92, b));
+    // On its guard, or near something strange, it holds the tip of its trunk up to smell the air
+    this.smell += ((this.alert > 0.4 && this.grab < 0.12 ? 1 : 0) - this.smell) * (1 - Math.exp(-dt * 1.8)); const air = this.smell * (1 - Math.max(out, up)), scent = this.#at(B.head, V(0.18 * Math.sin(time * 0.7 + this.seed), 1.28 + 0.12 * Math.sin(time * 1.3), 2.5), V());
+    const tip = hang.clone().lerp(scent, air).lerp(plant, out).lerp(mouth, up); tip.z += 0.42 * Math.sin(Math.PI * up) + 0.1 * Math.sin(Math.PI * out); // swings forward on the way, never through the legs
+    const way = V(0, -0.93, 0.37).applyQuaternion(q), end = V(0, -1, 0.06 + 0.1 * sway * (1 - out)).lerp(V(0, 0.55, 0.83), air).lerp(V(0, -0.5, -0.86), out * 0.8), from = Math.atan2(end.y, end.z), turn = mix(from < -0.5 ? from + TAU : from, 2.29, up), pts = (m) => [root, root.clone().addScaledVector(way, m), tip.clone().addScaledVector(end, -m), tip];
+    end.set(end.x * (1 - up), Math.sin(turn), Math.cos(turn)).normalize(); // the tip curls round toward the mouth
     const on = (c, u, o) => { const i = 1 - u; return o.set(0, 0, 0).addScaledVector(c[0], i * i * i).addScaledVector(c[1], 3 * i * i * u).addScaledVector(c[2], 3 * i * u * u).addScaledVector(c[3], u * u * u); }, run = (c, keep) => { let l = 0; v1.copy(c[0]); for (let i = 1; i <= 28; i++) { on(c, i / 28, v2); l += v2.distanceTo(v1); v1.copy(v2); if (keep) keep[i] = l; } return l; };
-    let lo = 0.02, hi = 2.4; for (let n = 0; n < 12; n++) { const m = (lo + hi) / 2; if (run(pts(m)) < long) lo = m; else hi = m; } const c = pts((lo + hi) / 2), at = [0], whole = run(c, at);
-    let s = 0, p = root; q1.copy(q); trunk.forEach((t, i) => { s += t.l; const want = Math.min(whole, (s / long) * whole); let n = 1; while (n < 28 && at[n] < want) n++; const u = (n - 1 + (want - at[n - 1]) / Math.max(1e-6, at[n] - at[n - 1])) / 28; on(c, u, v3).sub(p).normalize(); v1.copy(t.d).normalize().applyQuaternion(q1); q1.premultiply(q2.setFromUnitVectors(v1, v3)); this.#place(B.trunk + i, p, q1); p = v3.multiplyScalar(t.l).add(p).clone(); }); this.tip.copy(p);
+    let lo = 0.02, hi = 2.4; for (let n = 0; n < 12; n++) { const m = (lo + hi) / 2; if (run(pts(m)) < long) lo = m; else hi = m; } this.bow = mix(this.bow ?? lo, (lo + hi) / 2, 1 - Math.exp(-dt * 8)); const c = pts(this.bow), at = [0], whole = run(c, at);
+    let s = 0, p = root; q1.copy(q); trunk.forEach((t, i) => { s += t.l; const want = Math.min(whole, (s / long) * whole); let n = 1; while (n < 28 && at[n] < want) n++; const u = (n - 1 + (want - at[n - 1]) / Math.max(1e-6, at[n] - at[n - 1])) / 28; on(c, u, v3).sub(p).normalize(); v3.copy((this.curl[i] ??= v3.clone()).lerp(v3, 1 - Math.exp(-dt * 16)).normalize()); v1.copy(t.d).normalize().applyQuaternion(q1); q1.premultiply(q2.setFromUnitVectors(v1, v3)); this.#place(B.trunk + i, p, q1); p = v3.multiplyScalar(t.l).add(p).clone(); }); this.tip.copy(p);
   }
 
   #tail(dt, time) {
-    const { a, J, Q } = this, B = BONES, small = a.sp.mass < 150, wag = (0.1 + 0.3 * Math.max(0, Math.sin(time * 0.31 + this.seed * 2)) ** 2) * (small ? 0.8 : 1), rate = small ? 9 : 5.2, up = { chital: 0.62, boar: 0.72, nilgai: 0.3 }[a.key] ?? 0.12; this.raise = mix(this.raise ?? 0, a.state === 'flee' ? 1 : 0, 1 - Math.exp(-dt * 6));
+    const { a, J, Q } = this, B = BONES, small = a.sp.mass < 150; if (time > this.nextSwish) { this.nextSwish = time + 0.8 + 5 * Math.random() ** 2; this.swishTo = Math.random() < 0.55 ? 0.05 : 0.15 + 0.35 * Math.random(); } this.swish += (this.swishTo - this.swish) * (1 - Math.exp(-dt * 3)); const wag = this.swish * (small ? 0.8 : 1), rate = small ? 9 : 5.2, up = { chital: 0.62, boar: 0.72, nilgai: 0.3 }[a.key] ?? 0.12; this.raise = mix(this.raise ?? 0, a.state === 'flee' ? 1 : 0, 1 - Math.exp(-dt * 6));
     let b0 = B.hips; for (let i = 0; i < 4; i++) { const b = B.tail + i, p = this.#at(b0, J[b], V()); q1.copy(Q[b0]).multiply(q2.setFromAxisAngle(AXIS.z, Math.sin(time * rate + this.seed - i * 0.8) * wag * (0.5 + 0.35 * i))).multiply(q2.setFromAxisAngle(AXIS.x, this.raise * up * (i ? 0.8 : 1.4) + Math.min(0.12, a.speed * 0.03))); this.#place(b, p, q1); b0 = b; }
   }
 

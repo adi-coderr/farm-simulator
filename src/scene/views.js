@@ -63,11 +63,12 @@ export class Views {
     if (this.animal !== a) { this.animal = a; this.watch = null; this.poor = this.rest = 0; const now = a.world(0, centre); this.ref.set(now.x, 0, now.z); }
     return fits;
   }
-  /** While it eats: go round it if its body hides the Fertobot, or if the Fertobot is no longer in the picture. */
+  /** Go round it if its body hides the Fertobot, if the Fertobot is no longer in the picture, if all you see is its back end, or if you
+   *  have come into the maize. Not while it is on its way somewhere: then you just walk along. */
   #settle(a, dt) {
-    const c = this.camera.position, t = this.orbit.target; this.rest -= dt; if (a.state === 'enter' || this.flight || a.distance > FAR) return;
-    const q = this.#lie(c, a.world(0, this.shot.centre), a.forward), turn = wrap(q.to - Math.atan2(t.x - c.x, t.z - c.z)), good = q.gap > 0 && Math.max(q.hi + turn, -q.lo - turn) < this.across / 2;
-    this.poor = good ? 0 : this.poor + dt; if (this.poor < 0.7 || this.rest > 0) return; this.rest = 4;
+    const c = this.camera.position, t = this.orbit.target; this.rest -= dt; if (a.state === 'enter' || this.flight) return;
+    const lost = hidden(c), busy = !lost && ['roam', 'dash'].includes(a.state), q = this.#lie(c, a.world(0, this.shot.centre), a.forward), turn = wrap(q.to - Math.atan2(t.x - c.x, t.z - c.z)), f = a.forward, behind = f.x * Math.sin(q.to) + f.z * Math.cos(q.to) > 0.88, good = !lost && !behind && (a.distance > FAR || (q.gap > 0 && Math.max(q.hi + turn, -q.lo - turn) < this.across / 2));
+    if (busy) return; this.poor = good ? 0 : this.poor + dt; if (this.poor < (lost ? 0.2 : 1.5) || (this.rest > 0 && !lost)) return; this.rest = 7;
     const { shot } = this; if (this.#plan(a)) this.#glide(); else this.shot = shot; // nothing better: stay
   }
   /** Walk along with the animal: from behind and beside it on the path, side-on once it is in the crop. */
