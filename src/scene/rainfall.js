@@ -19,11 +19,13 @@ class Shelter {
     let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); this.leafy = Float32Array.from({ length: N * N }, () => (rnd() < 0.16 ? 0 : 0.55 + 0.45 * rnd())); this.still = new Float32Array(N * N * 4);
     this.corner = new THREE.Vector2(); this.#lay(-8, -8);
   }
+  /** The Fertobot stands somewhere else now, on levelled soil. */
+  place() { this.#lay(this.corner.x, this.corner.y); this.wait = 0; }
   /** Cover another part of the farm: the ground, and the neighbours' maize and crop. */
   #lay(x0, z0) {
     this.corner.set(x0, z0);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, g = groundHeight(x, z), k = j * N + i, leaf = this.leafy[k], up = outside(x, z) < PATH_WIDTH + 1.25 ? 0 : MAIZE.some((m) => x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1) ? 1.7 * leaf : Math.abs(x / ROW - Math.round(x / ROW)) > 0.18 ? 0.4 * leaf : 0; this.still.set([g + up, -99, g, up ? 1 : 0], k * 4);
+      const x = x0 + (i + 0.5) * CELL, z = z0 + (j + 0.5) * CELL, g = groundHeight(x, z, this.world.spot), k = j * N + i, leaf = this.leafy[k], up = outside(x, z) < PATH_WIDTH + 1.25 ? 0 : MAIZE.some((m) => x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1) ? 1.7 * leaf : Math.abs(x / ROW - Math.round(x / ROW)) > 0.18 ? 0.4 * leaf : 0; this.still.set([g + up, -99, g, up ? 1 : 0], k * 4);
     }
   }
   #disc(x, z, r, top, under, kind, leafy) {
@@ -82,6 +84,7 @@ export class Rainfall {
     g.setAttribute('drop', new THREE.InstancedBufferAttribute(drop, 4)); g.setAttribute('rank', new THREE.InstancedBufferAttribute(rank, 1)); g.instanceCount = n;
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide })); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; this.mesh.visible = false; scene.add(this.mesh);
   }
+  place() { this.shelter.place(); }
   update(dt, camera, height, animals, bot) {
     const { u, world, wind } = this, R = world.now.rain; this.mesh.visible = R > 0.05; if (!this.mesh.visible) return;
     const w = world.wind.at(2.5, world.gust), k = 1 - Math.exp(-dt / 0.45); wind.x += (w.x - wind.x) * k; wind.z += (w.z - wind.z) * k; // drops need about half a second to follow a gust

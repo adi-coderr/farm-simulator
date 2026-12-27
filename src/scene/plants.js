@@ -151,14 +151,15 @@ export const CASCADES = [null, null];
 /**
  * Many plants of one kind. `at` = [x, y, z, turn] and `look` = [size, tint, seed, height] for each, `state` optional.
  * `levels` = [{ shapes: [geometry...], to: metres, material? }], nearest first. `shade` = { near: [geometry...], far: [geometry...],
- * to: metres }: simpler shapes that cast the shadow. `tall` is the height, to know how far a shadow reaches.
+ * to: metres }: simpler shapes that cast the shadow. `tall` is the height, to know how far a shadow reaches. `room` is the
+ * most plants it can ever hold, if fill() is used later.
  */
 export class Planting {
-  constructor(parent, material, levels, { at, look, state = null, size = 0.5, tall = 0.5, shade = null }) {
+  constructor(parent, material, levels, { at, look, state = null, size = 0.5, tall = 0.5, shade = null, room: most = at.length / 4 }) {
     this.at = at; this.look = look; this.state = state; this.n = at.length / 4; this.size = size; this.tall = tall; this.moved = true; this.lastView = new THREE.Matrix4(); this.lastSun = 9; this.frustum = new THREE.Frustum(); this.m = new THREE.Matrix4();
     const depth = shade && shadowOf(material), sets = { iA: at, iB: look, ...(state ? { iC: state } : {}) };
     const meshes = (shapes, cascade = -1, own = material) => shapes.map((shape) => {
-      const g = new THREE.InstancedBufferGeometry(); g.setIndex(shape.index); for (const k of Object.keys(shape.attributes)) g.setAttribute(k, shape.attributes[k]); const room = Math.ceil(this.n / shapes.length) + 1; g.instanceCount = 0;
+      const g = new THREE.InstancedBufferGeometry(); g.setIndex(shape.index); for (const k of Object.keys(shape.attributes)) g.setAttribute(k, shape.attributes[k]); const room = Math.ceil(most / shapes.length) + 1; g.instanceCount = 0;
       for (const k of Object.keys(sets)) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4).setUsage(THREE.DynamicDrawUsage));
       const mesh = new THREE.Mesh(g, own), item = { mesh, g, n: 0 }; mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.visible = false; parent.add(mesh);
       if (cascade >= 0) { mesh.layers.set(SHADE); mesh.castShadow = true; mesh.customDepthMaterial = depth; mesh.onBeforeShadow = (r, o, c, view) => { g.instanceCount = view === CASCADES[cascade] ? item.n : 0; }; }
@@ -167,6 +168,8 @@ export class Planting {
     this.levels = levels.map(({ shapes, to, material: own }) => ({ from: 0, to: to * to, meshes: meshes(shapes, -1, own) }));
     this.shades = shade ? [...(shade.near ? [{ from: 0, to: Math.min(shade.to ?? 14, 14) ** 2, meshes: meshes(shade.near, 0) }] : []), ...(shade.far ? [{ from: 81, to: (shade.to ?? 42) ** 2, meshes: meshes(shade.far, 1) }] : [])] : [];
   }
+  /** Put other plants in their place. */
+  fill({ at, look }) { this.at = at; this.look = look; this.n = at.length / 4; this.moved = true; }
   /** Choose what to draw for this camera. */
   update(camera) {
     const sun = U.uSun.value; if (!this.moved && Math.abs(sun.y - this.lastSun) < 0.02 && this.lastView.equals(camera.matrixWorldInverse)) return; this.moved = false; this.lastSun = sun.y; this.lastView.copy(camera.matrixWorldInverse);

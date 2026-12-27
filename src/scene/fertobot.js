@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PRODUCT as P } from '../config.js';
-import { HINGE, PANEL_Y, PIPE_BASE, PIPE_FOOT, PIPE_HEAD, PIPE_TOP, YAW } from '../physics/post.js';
+import { HINGE, PANEL_Y, PIPE_BASE, PIPE_FOOT, PIPE_HEAD, PIPE_TOP } from '../physics/post.js';
 import { lit } from './shading.js';
 
 const R = P.pipe.outerDiameter / 2, RC = P.collar.diameter / 2, bend = { value: new THREE.Vector2() };
@@ -89,11 +89,10 @@ export function buildFertobot() {
   tube([[0.12, -0.012, -0.12], [0.118, -0.045, -0.14], [0.085, -0.095, -0.15], [0.03, -0.112, -0.125], [0.004, -0.125, -0.09], [0, -0.17, -RC - 0.005]], 0.006, mats.rubber, head);
   root.setTilt = (deg) => { head.rotation.x = (deg * Math.PI) / 180; };
 
-  /** Bend the pipe; b is the physics hinge angle about world x and z. */
-  const c = Math.cos(YAW), s = Math.sin(YAW);
-  root.setBend = (b) => {
-    const wx = -b.z * (PIPE_HEAD - HINGE), wz = b.x * (PIPE_HEAD - HINGE); bend.value.set(wx * c - wz * s, wx * s + wz * c); // tip movement, in the product's own axes
+  /** Bend the pipe; b is the physics hinge angle about world x and z, yaw the way the Fertobot faces. */
+  root.setBend = (b, yaw) => {
+    const c = Math.cos(yaw), s = Math.sin(yaw), wx = -b.z * (PIPE_HEAD - HINGE), wz = b.x * (PIPE_HEAD - HINGE); bend.value.set(wx * c - wz * s, wx * s + wz * c); // tip movement, in the product's own axes
     for (const [g, y] of mounts) { const k = Math.min(1, Math.max(0, (y - PIPE_FOOT) / P.pipe.length)), f = (3 * k * k - k ** 3) / 2, slope = (6 * k - 3 * k * k) / 2 / P.pipe.length; g.position.x = bend.value.x * f; g.position.z = bend.value.y * f; g.rotation.set(bend.value.y * slope, 0, -bend.value.x * slope); }
   };
-  root.shiny = [...Object.values(mats), pipe, print, parts.glass]; root.setTilt(P.panel.tiltDeg); root.setDepth(0.35); root.setBend({ x: 0, z: 0 }); root.parts = parts; return root;
+  root.shiny = [...Object.values(mats), pipe, print, parts.glass]; root.setTilt(P.panel.tiltDeg); root.setDepth(0.35); root.setBend({ x: 0, z: 0 }, 0); root.parts = parts; return root;
 }

@@ -1,6 +1,6 @@
 # Fertobot simulator
 
-A 3D web page showing the Fertobot dug in at the corner of a farm, under sunlight, rain, fog and moonlight. Click an animal and it walks into the field to eat the crop. Movement, power, light and soil come from physics equations, not from pre-made animation.
+A 3D web page showing the Fertobot dug in on a farm, under sunlight, rain, fog and moonlight. Click an animal and it walks into the field to eat the crop. Movement, power, light and soil come from physics equations, not from pre-made animation.
 
 ```bash
 npm install
@@ -13,9 +13,17 @@ npm run build   # makes a website in dist/ to put online
 
 The sizes, weights, battery and panel values were estimated from product pictures. Each is marked `(est.)` in `src/config.js`. Replace them with real numbers: the model and the physics both use that file. Treat the wind and soil limits as a guide until you have done that and tested a real post in your soil.
 
+## Where the Fertobot stands
+
+It starts in the north-west corner of the field. To move it, press **Fertobot’s place** above the small map, then tap or drag on the map. It is dug in between two rows of plants, at least 1.1 m from the edge, and always looks across the field (in the middle it looks south). Everything follows it: the sensor, the camera, shelter from the wind, the light on the panel, and how the animals avoid it.
+
+The panel faces the same way as the camera. On the south side of the field both look north, so the panel makes much less power in winter.
+
+Animals walk in beside the Fertobot until you choose an entry point yourself.
+
 ## Animals
 
-Cow, goat, wild boar, nilgai, spotted deer and elephant. Tap the small map to choose where on the edge of the field they walk in. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints.
+Cow, goat, wild boar, nilgai, spotted deer and elephant. Press **Entry point** and tap the small map to choose where on the edge of the field they walk in. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints.
 
 The Fertobot reacts as `esp32_wifi_cam.ino` does: it sleeps, wakes when the motion sensor feels warmth moving, checks 4 photos a second, and needs two photos in a row with an animal before the buzzer rings for 5 seconds. The buzzer is switched off at first, so that the animals can eat. The motion sensor reaches about 7 m, so animals that enter further away are not noticed until they come near.
 

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PRODUCT as P } from '../config.js';
-import { PIPE_BASE, YAW } from '../physics/post.js';
+import { PIPE_BASE } from '../physics/post.js';
 import { DZ, LAYERS, saturation } from '../physics/soil.js';
 
 const D = LAYERS * DZ, LEG = P.stand.width / 2 - P.stand.legWidth / 2, X = [-0.44, 0.6], BACK = -0.36;
@@ -71,7 +71,7 @@ export class Cutaway {
   }
   /** Draws only when the wetness, the water, the digging depth or the lean has visibly changed. */
   update({ soil, post }) {
-    const c = Math.cos(YAW), s = Math.sin(YAW), { x, z } = post.phi, px = x * c - z * s, pz = x * s + z * c, a = Math.hypot(px, pz); // lean, in the product's own axes
+    const c = Math.cos(post.spot.yaw), s = Math.sin(post.spot.yaw), { x, z } = post.phi, px = x * c - z * s, pz = x * s + z * c, a = Math.hypot(px, pz); // lean, in the product's own axes
     const S = Array.from(soil.th, saturation), key = [...S.map((v) => Math.round(v * 150)), Math.round(soil.pond * 4000), Math.round(post.depth * 100), Math.round(px * 400), Math.round(pz * 400)].join(); if (key === this.key || !this.holder.clientWidth) return; this.key = key;
     S.forEach((v, i) => { this.wet.image.data[i] = v; }); this.wet.needsUpdate = true; this.water.visible = soil.pond > 0.0004; this.water.position.y = 0.004 + soil.pond * 1.5;
     const d = post.depth; this.lean.position.y = -d / 2; this.stand.position.y = d / 2; this.lean.quaternion.setFromAxisAngle(a > 1e-9 ? this.axis.set(px / a, 0, pz / a) : this.axis.set(1, 0, 0), a); for (const l of this.legs) { l.scale.y = P.stand.height + d; l.position.y = (P.stand.height - d) / 2; }

@@ -1,7 +1,6 @@
 // What the electronics do when something moves: the steps and timings of esp32_wifi_cam.ino, with a physical
 // model of what the motion sensor can feel and what the camera can see.
 import { GUARD as K, SITE } from '../config.js';
-import { FACING } from './animals.js';
 import { PIPE_HEAD } from './post.js';
 
 const bell = (r) => (r() + r() + r() - 1.5) * 2; // random, mean 0, standard deviation 1
@@ -27,10 +26,10 @@ export function confidence(a, d, contrast, lux, part = 1) {
   return 0.95 * (1 - Math.exp(-pixels / 42)) * (0.55 + 0.45 * seen) * a.sp.known * framed * clamp((contrast - 0.04) / 0.3, 0, 1) * light;
 }
 
-/** Share of an animal's length, tail to nose, that is inside the picture. */
-export function inPicture(a) {
+/** Share of an animal's length, tail to nose, that is inside the picture taken at `spot`. */
+export function inPicture(a, spot) {
   const tail = a.sp.tail[0][1] * a.scale, nose = a.sp.muzzle[1] * a.scale; let n = 0;
-  for (let i = 0; i < 9; i++) { const p = a.world(0, tail + ((nose - tail) * i) / 8); if (Math.abs(wrap(Math.atan2(p.x, p.z) - FACING)) < CAMERA_FOV.across / 2) n++; }
+  for (let i = 0; i < 9; i++) { const p = a.world(0, tail + ((nose - tail) * i) / 8); if (Math.abs(wrap(Math.atan2(p.x - spot.x, p.z - spot.z) - spot.yaw)) < CAMERA_FOV.across / 2) n++; }
   return n / 9;
 }
 
@@ -39,6 +38,8 @@ export class Guard {
   get ringing() { return this.t < this.ringEnd; }
   get cameraOn() { return this.state === 'settling' || this.state === 'watching'; }
   get awake() { return this.state !== 'asleep' && this.state !== 'off'; }
+  /** Switched on again somewhere else: asleep, with nothing seen yet. */
+  restart() { this.state = 'asleep'; this.hold = this.ringEnd = -1; this.quiet = 0; this.seen = []; this.recent = []; this.motion = this.beeps = this.beside = false; }
   #say(text) { this.log.push(text); if (this.log.length > 40) this.log.shift(); }
 
   step(dt, world) {
@@ -49,7 +50,7 @@ export class Guard {
     const upright = world.post.lean < 0.35; // a fallen sensor faces the ground
     this.motion = false;
     if (upright) for (const a of herd.list) {
-      const d = a.distance, off = Math.abs(wrap(Math.atan2(a.x, a.z) - FACING)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
+      const d = a.distance, off = Math.abs(wrap(a.bearing - world.spot.yaw)); if (d > 1.5 * K.pirRange || off > (K.pirAngleDeg * Math.PI) / 360) continue;
       const moving = Math.min(1, a.speed / 0.4 + (a.state === 'eat' ? 0.3 : 0)); // a still animal is invisible to it
       if (heatSignal(a, d, temp, light.ghi, beta) * moving > THRESHOLD) this.motion = true;
     }
@@ -71,7 +72,7 @@ export class Guard {
     this.photos++; this.checked++; this.beside = false; // beside: an animal is close, but outside the picture
     const now = [], t = this.t;
     for (const a of world.herd.list) {
-      const d = a.distance, part = inPicture(a); if (d > 40 || world.post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
+      const d = a.distance, part = inPicture(a, world.spot); if (d > 40 || world.post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
       // The answer differs from animal to animal, slowly with how it stands, and again in every photo
       a.look = 0.975 * (a.look ?? bell(this.rnd)) + 0.22 * bell(this.rnd);
       const mean = confidence(a, d, world.contrastAt(d), world.lux, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (a.look + bell(this.rnd)), 0, 0.97);

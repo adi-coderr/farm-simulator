@@ -37,13 +37,16 @@
     <h2>Animals</h2>
     <p class="lead">Click an animal and it walks in to eat the crop.</p>
     <div class="animals" id="animals" role="group" aria-label="Send an animal into the field"></div>
+    <div class="seg" role="group" aria-label="What to set on the map">
+      <button data-set="gate" aria-pressed="true">Entry point</button><button data-set="spot" aria-pressed="false">Fertobot’s place</button>
+    </div>
     <div class="gate">
-      <svg id="map" viewBox="-10 -10 52 52" tabindex="0" role="slider" aria-label="Where animals walk in" aria-valuemin="0" aria-valuemax="136">
+      <svg id="map" viewBox="-10 -10 52 52" tabindex="0">
         <rect class="crop" x="-10" y="-10" width="52" height="52"/><g id="maize"></g><rect class="path" x="-4.6" y="-4.6" width="41" height="41"/><rect class="field" x="-1.1" y="-1.1" width="34" height="34"/>
-        <path class="reach" id="reach"/><g id="windArrow"><path d="M0 5V-3M-2.6-1.4 0-5l2.6 3.6z"/></g><text x="16" y="28">Wind</text><g id="dots"></g><rect class="post" x="-1.3" y="-1.3" width="2.6" height="2.6"/>
+        <path class="reach" id="reach"/><g id="windSign"><g id="windArrow"><path d="M0 5V-3M-2.6-1.4 0-5l2.6 3.6z"/></g><text y="12">Wind</text></g><g id="dots"></g><rect id="post" x="-1.3" y="-1.3" width="2.6" height="2.6"/>
         <g id="gate"><circle r="8"/><path d="M0 0V-4M-2.7-3.6 0-8l2.7 4.4z"/></g>
       </svg>
-      <div><h3>Entry point</h3><p id="gateAt"></p><p class="note">Tap the map to set it.</p><p class="note" id="gateNote"></p></div>
+      <div aria-live="polite"><p id="mapAt"></p><p class="note" id="mapHow"></p><p class="note" id="mapNote"></p></div>
     </div>
     <p class="note" id="eaten"></p>
     <div class="actions"><button id="away">Send all away</button><button id="regrow">Regrow the crop</button></div>

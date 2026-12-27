@@ -11,9 +11,9 @@ function surface(h) {
 }
 
 export class Wind {
-  /** `stands`: blocks of tall crop { x0, x1, z0, z1, h } that shelter the Fertobot, which is at (0, 0). */
-  constructor(cropHeight, rnd = Math.random, stands = []) {
-    this.crop = surface(cropHeight); this.h = cropHeight; this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
+  /** `stands`: blocks of tall crop { x0, x1, z0, z1, h } that shelter the Fertobot, which is at `spot`. */
+  constructor(cropHeight, rnd = Math.random, stands = [], spot = { x: 0, z: 0 }) {
+    this.spot = spot; this.crop = surface(cropHeight); this.h = cropHeight; this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
     this.U10 = 0; this.fromDeg = 0; this.lee = 0; this.wave = TWO_PI / (ZREF - this.crop.d); this.filters = new Map();
     const lo = Math.log(0.001), step = (Math.log(3) - lo) / (N - 1);
     this.comp = Array.from({ length: N }, (_, i) => {
@@ -24,6 +24,8 @@ export class Wind {
     });
   }
   set(U10, fromDeg) { this.U10 = U10; if (fromDeg !== this.fromDeg || this.sheltered === undefined) { this.fromDeg = fromDeg; this.lee = this.sheltered = this.#shelter(); } }
+  /** The Fertobot stands somewhere else now: find its shelter again. */
+  moved() { this.lee = this.sheltered = this.#shelter(); }
   get uStar() { return this.crop.us * this.U10; }
   /** Unit vector the wind blows towards (+x east, +z south). */
   get dir() { return heading(this.fromDeg); }
@@ -35,7 +37,7 @@ export class Wind {
     let sum = 0, all = 0;
     for (let off = -30; off <= 30; off += 5) {
       const w = Math.exp(-0.5 * (off / 15) ** 2), d = heading(this.fromDeg + off); let far = Infinity; all += w;
-      for (const s of this.stands) far = Math.min(far, upwind(s, d));
+      for (const s of this.stands) far = Math.min(far, upwind(s, d, this.spot));
       if (far < Infinity) sum += w * Math.exp(-far / (RECOVERY * this.tall.h));
     }
     return sum / all;
@@ -67,10 +69,10 @@ export class Wind {
 }
 
 const heading = (fromDeg) => { const a = (fromDeg * Math.PI) / 180; return { x: -Math.sin(a), z: Math.cos(a) }; };
-/** Metres from (0, 0) against the wind to the nearest side of a block, or Infinity if the wind misses it. */
-function upwind(s, d) {
+/** Metres from a place against the wind to the nearest side of a block, or Infinity if the wind misses it. */
+function upwind(s, d, { x, z }) {
   let near = 0, far = Infinity;
-  for (const [a, b, k] of [[s.x0, s.x1, -d.x], [s.z0, s.z1, -d.z]]) {
+  for (const [a, b, k] of [[s.x0 - x, s.x1 - x, -d.x], [s.z0 - z, s.z1 - z, -d.z]]) {
     if (Math.abs(k) < 1e-9) { if (a > 0 || b < 0) return Infinity; continue; }
     near = Math.max(near, Math.min(a / k, b / k)); far = Math.min(far, Math.max(a / k, b / k));
   }

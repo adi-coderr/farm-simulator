@@ -1,7 +1,6 @@
 import { SPECIES } from './animals/species.js';
 import { GUARD, POWER } from './config.js';
-import { FACING } from './physics/animals.js';
-import { FIELD, MAIZE, edgeAt, nearestEdge } from './physics/land.js';
+import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
 import { PRESETS } from './physics/world.js';
 
@@ -32,26 +31,47 @@ function bindAnimals(world, send) {
   $('alarm').addEventListener('change', (e) => { world.guard.alarm = e.target.checked; });
 }
 
-/** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where animals walk in. */
-function bindMap(world) {
-  const { herd } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a) => `${(Math.sin(a) * GUARD.pirRange).toFixed(2)} ${(Math.cos(a) * GUARD.pirRange).toFixed(2)}`;
-  $('maize').innerHTML = MAIZE.map((m) => `<rect x="${m.x0}" y="${m.z0}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`).join(''); $('reach').setAttribute('d', `M0 0 ${rim(FACING - half)}A${GUARD.pirRange} ${GUARD.pirRange} 0 0 0 ${rim(FACING + half)}z`);
-  const show = () => {
-    const g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = Math.hypot(g.x, g.z), off = Math.atan2(eat.x, eat.z) - FACING, felt = Math.hypot(eat.x, eat.z) < GUARD.pirRange && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half;
-    $('gate').setAttribute('transform', `translate(${g.x - g.into.x * 7.5} ${g.z - g.into.z * 7.5}) rotate(${(Math.atan2(g.into.x, -g.into.z) * 180) / Math.PI})`);
-    const text = `${['North', 'East', 'South', 'West'][g.side]} side, ${far.toFixed(0)} m from the Fertobot`; map.setAttribute('aria-valuenow', herd.gate.toFixed(0)); map.setAttribute('aria-valuetext', text); set('gateAt', text);
-    set('gateNote', felt ? 'In reach of the motion sensor (the pale area).' : 'Out of reach of the motion sensor (the pale area).');
-  };
-  const pick = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse()); herd.gate = nearestEdge(p.x, p.y); show(); };
-  map.addEventListener('pointerdown', (e) => { map.setPointerCapture(e.pointerId); pick(e); }); map.addEventListener('pointermove', (e) => { if (map.hasPointerCapture(e.pointerId)) pick(e); });
-  map.addEventListener('keydown', (e) => {
-    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 8, PageDown: -8 }[e.key]; if (!by) return; e.preventDefault();
-    let s = (herd.gate + by + 4 * L) % (4 * L); const g = edgeAt(s); if (g.u < 1 || g.u > L - 1) s = (Math.round(s / L) * L + Math.sign(by) + 4 * L) % (4 * L); herd.gate = s; show(); // step round the corner
-  });
-  show();
+/** Where a spot in the field is, in words. */
+function placeName({ x, z }) {
+  const L = FIELD.size, w = x - FIELD.x0, n = z - FIELD.z0, [ns, a] = n <= L / 2 ? ['north', n] : ['south', L - n], [ew, b] = w <= L / 2 ? ['west', w] : ['east', L - w];
+  if (Math.hypot(L / 2 - w, L / 2 - n) < 3) return 'Middle of the field';
+  return a < 2.5 && b < 2.5 ? `${cap(ns)}-${ew} corner` : `${Math.round(a)} m from the ${ns} edge, ${Math.round(b)} m from the ${ew} edge`;
 }
 
-export function bindControls(world, { push, send, forces }) {
+/** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where animals walk in or where the Fertobot stands. */
+function bindMap(world, place) {
+  const { herd, spot } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a) => `${(Math.sin(a) * GUARD.pirRange).toFixed(2)} ${(Math.cos(a) * GUARD.pirRange).toFixed(2)}`;
+  $('maize').innerHTML = MAIZE.map((m) => `<rect x="${m.x0}" y="${m.z0}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`).join(''); $('reach').setAttribute('d', `M0 0 ${rim(-half)}A${GUARD.pirRange} ${GUARD.pirRange} 0 0 0 ${rim(half)}z`);
+  let setting = 'gate', draft = null, wait = 0; // draft: the spot you are pointing at; the Fertobot goes there when you let go
+  const show = () => {
+    const at = draft ?? spot, g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5 - at.x, z: g.z + g.into.z * 3.5 - at.z }, far = Math.hypot(g.x - at.x, g.z - at.z), off = Math.atan2(eat.x, eat.z) - at.yaw, felt = Math.hypot(eat.x, eat.z) < GUARD.pirRange && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half;
+    $('gate').setAttribute('transform', `translate(${g.x - g.into.x * 7.5} ${g.z - g.into.z * 7.5}) rotate(${(Math.atan2(g.into.x, -g.into.z) * 180) / Math.PI})`);
+    $('post').setAttribute('transform', `translate(${at.x} ${at.z})`); $('reach').setAttribute('transform', `translate(${at.x} ${at.z}) rotate(${(-at.yaw * 180) / Math.PI})`);
+    $('windSign').setAttribute('transform', `translate(${Math.abs(at.x - 16) < 12 && at.z > 5 ? (at.x < 16 ? 26 : 6) : 16} 16)`); // not on top of the Fertobot
+    if (setting === 'spot') {
+      set('mapAt', placeName(at)); set('mapHow', `Tap or drag on the map to move it. It looks ${compass((540 - (at.yaw * 180) / Math.PI) % 360)}, across the field.`); set('mapNote', Math.cos(at.yaw) < -0.35 ? 'Its panel faces away from the winter sun here, so it makes less power.' : ''); return;
+    }
+    const text = `${['North', 'East', 'South', 'West'][g.side]} side, ${far.toFixed(0)} m from the Fertobot`; map.setAttribute('aria-valuenow', herd.gate.toFixed(0)); map.setAttribute('aria-valuetext', text); set('mapAt', text);
+    set('mapHow', 'Tap the map to set it.'); set('mapNote', felt ? 'In reach of the motion sensor (the pale area).' : 'Out of reach of the motion sensor (the pale area).');
+  };
+  const choose = (what) => {
+    setting = what; press('[data-set]', (b) => b.dataset.set === what); map.classList.toggle('spot', what === 'spot'); $('mapAt').parentElement.setAttribute('aria-live', what === 'spot' ? 'polite' : 'off');
+    const about = what === 'spot' ? { role: 'application', 'aria-label': 'Where the Fertobot stands. The arrow keys move it.' } : { role: 'slider', 'aria-label': 'Where animals walk in', 'aria-valuemin': 0, 'aria-valuemax': 4 * L };
+    for (const k of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext']) map.removeAttribute(k); for (const [k, v] of Object.entries(about)) map.setAttribute(k, v); show();
+  };
+  const settle = () => { clearTimeout(wait); const d = draft; draft = null; if (d && (d.x !== spot.x || d.z !== spot.z)) place(d.x, d.z); show(); };
+  const pick = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse()); if (setting === 'spot') draft = standAt(p.x, p.y); else herd.enterAt(nearestEdge(p.x, p.y)); show(); };
+  map.addEventListener('pointerdown', (e) => { map.setPointerCapture(e.pointerId); pick(e); }); map.addEventListener('pointermove', (e) => { if (map.hasPointerCapture(e.pointerId)) pick(e); });
+  map.addEventListener('pointerup', settle); map.addEventListener('pointercancel', () => { draft = null; show(); });
+  map.addEventListener('keydown', (e) => {
+    if (setting === 'spot') { const by = { ArrowRight: [ROW, 0], ArrowLeft: [-ROW, 0], ArrowDown: [0, 0.5], ArrowUp: [0, -0.5] }[e.key]; if (!by) return; e.preventDefault(); const from = draft ?? spot; draft = standAt(from.x + by[0], from.z + by[1]); show(); clearTimeout(wait); wait = setTimeout(settle, 400); return; }
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 8, PageDown: -8 }[e.key]; if (!by) return; e.preventDefault();
+    let s = (herd.gate + by + 4 * L) % (4 * L); const g = edgeAt(s); if (g.u < 1 || g.u > L - 1) s = (Math.round(s / L) * L + Math.sign(by) + 4 * L) % (4 * L); herd.enterAt(s); show(); // step round the corner
+  });
+  document.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => { settle(); choose(b.dataset.set); })); choose('gate');
+}
+
+export function bindControls(world, { push, send, place, forces }) {
   const t = world.target, post = world.post;
   const show = () => {
     $('cloud').value = t.cloud * 100; $('rain').value = fromRain(t.rain); $('visibility').value = fromVis(t.visibility); $('wind').value = t.wind * 3.6; $('windFrom').value = t.windFrom; labels();
@@ -80,7 +100,7 @@ export function bindControls(world, { push, send, forces }) {
     Object.assign(t, PRESETS[b.dataset.preset]); show(); press('[data-preset]', (x) => x === b);
   }));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { world.timeScale = +b.dataset.speed; press('[data-speed]', (x) => x === b); }));
-  bindAnimals(world, send); bindMap(world); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
+  bindAnimals(world, send); bindMap(world, place); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
   $('reset').addEventListener('click', () => post.reset());
   $('dry').addEventListener('click', () => world.soil.reset());
   $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; });
@@ -104,7 +124,7 @@ export function readings(world) {
     : `Tipping force ${post.peak.toFixed(0)} of ${post.capacity.toFixed(0)} N·m the soil can hold${post.sway < 5e-5 ? '' : `. Top moves ${(post.sway * 1000).toFixed(post.sway < 0.01 ? 1 : 0)} mm`}`);
 
   set('windNow', `${(world.windNow * 3.6).toFixed(0)} km/h`); set('windNote', `Average ${(wind.mean(PANEL_Y) * 3.6).toFixed(0)} km/h, ${wind.lee > 0.3 ? 'sheltered by the maize' : 'slowed by the crop'}`);
-  $('windArrow').setAttribute('transform', `translate(16 16) rotate(${(wind.fromDeg + 180).toFixed(0)})`); $('windArrow').style.opacity = now.wind < 0.1 ? 0.2 : 1;
+  $('windArrow').setAttribute('transform', `rotate(${(wind.fromDeg + 180).toFixed(0)})`); $('windArrow').style.opacity = now.wind < 0.1 ? 0.2 : 1;
 
   set('solar', `${world.solarW.toFixed(1)} W`); set('solarNote', sun.elevation > 0 ? `${Math.round(world.poa)} W/m² on the glass, cells ${Math.round(world.cellTemp)} °C` : 'No sunlight');
   const net = world.chargeW, full = world.battery >= POWER.batteryWh - 0.01, pct = Math.round((world.battery / POWER.batteryWh) * 100);

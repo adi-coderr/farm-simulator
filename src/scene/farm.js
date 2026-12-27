@@ -6,11 +6,24 @@ import { FIELD, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth } f
 import { U, lit, plantShape } from './shading.js';
 import { Planting, casts, cropPlant, grassTuft, leafMaterial, maizePlant, palm, random, tree, haystack } from './plants.js';
 
-const rnd = random(77), V = (x, y, z) => new THREE.Vector3(x, y, z);
+const CLODS = 5200, STONES = 4200, rnd = random(77), V = (x, y, z) => new THREE.Vector3(x, y, z);
 /** Distant hills, for the picture only: nothing in the physics goes that far. */
-function height(x, z) {
-  const r = Math.hypot(x - 16, z - 16); if (r < 500) return groundHeight(x, z); const a = Math.atan2(z, x);
-  return groundHeight(x, z) + smooth(900, 2600, r) * (55 + 45 * Math.sin(a * 3 + 1) + 30 * Math.sin(a * 7 + 2) + 16 * Math.sin(a * 17) + 9 * Math.sin(a * 41 + r * 0.002));
+function height(x, z, spot) {
+  const r = Math.hypot(x - 16, z - 16); if (r < 500) return groundHeight(x, z, spot); const a = Math.atan2(z, x);
+  return groundHeight(x, z, spot) + smooth(900, 2600, r) * (55 + 45 * Math.sin(a * 3 + 1) + 30 * Math.sin(a * 7 + 2) + 16 * Math.sin(a * 17) + 9 * Math.sin(a * 41 + r * 0.002));
+}
+
+/** Points from a to b, about d apart. */
+const span = (a, b, d) => { const n = Math.max(1, Math.round((b - a) / d)); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+/** A piece of ground with points at these x and z. It has a skirt that hangs down behind its edge, so no gap shows next to a finer or coarser piece. */
+function tile(xs, zs, spot) {
+  const X = xs.length + 2, Z = zs.length + 2, pos = new Float32Array(X * Z * 3), nor = new Float32Array(X * Z * 3), idx = new Uint32Array((X - 1) * (Z - 1) * 6), at = (list, i) => list[Math.min(list.length - 1, Math.max(0, i - 1))], h = (x, z) => height(x, z, spot); let k = 0;
+  for (let j = 0; j < Z; j++) for (let i = 0; i < X; i++) {
+    const x = at(xs, i), z = at(zs, j), q = (j * X + i) * 3, ex = Math.max(0.015, Math.min(40, 0.3 * (at(xs, i + 1) - at(xs, i - 1)))), ez = Math.max(0.015, Math.min(40, 0.3 * (at(zs, j + 1) - at(zs, j - 1)))), a = (h(x - ex, z) - h(x + ex, z)) / ex, b = (h(x, z - ez) - h(x, z + ez)) / ez, l = Math.hypot(a, 2, b), skirt = i === 0 || j === 0 || i === X - 1 || j === Z - 1;
+    pos[q] = x; pos[q + 1] = h(x, z) - (skirt ? 0.1 + 0.02 * Math.hypot(x, z) : 0); pos[q + 2] = z; nor[q] = a / l; nor[q + 1] = 2 / l; nor[q + 2] = b / l;
+  }
+  for (let j = 0; j < Z - 1; j++) for (let i = 0; i < X - 1; i++) { const a = j * X + i, b = a + X; idx.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); return g;
 }
 
 const LAND = /* glsl */`
@@ -22,35 +35,30 @@ const LAND = /* glsl */`
 
 export class Farm {
   constructor(scene, tex, world, fine = true) {
-    this.scene = scene; this.tex = tex; this.world = world; this.plantings = []; this.group = new THREE.Group(); scene.add(this.group); this.wet = { value: 0 }; this.pool = { value: 0 };
+    this.scene = scene; this.tex = tex; this.world = world; this.spot = world.spot; this.plantings = []; this.group = new THREE.Group(); scene.add(this.group); this.wet = { value: 0 }; this.pool = { value: 0 };
     this.#ground(); this.#crop(fine); this.#lumps(); this.#neighbours(fine); this.#grass(fine); this.#trees(); this.#pipes(); this.#house(); this.#water(); this.#prints();
   }
   #add(mesh, cast = true) { if (cast) casts(mesh); mesh.receiveShadow = true; this.group.add(mesh); return mesh; }
+  /** The Fertobot stands somewhere else now: the finest ground, loose clods, stones and pipes go there, and the soil round it is levelled. */
+  place() {
+    const { crop } = this.world, { at } = this.crop, r = random(5); for (let i = 0; i < crop.count; i++) at[i * 4 + 1] = crop.y[i]; this.crop.moved = true;
+    this.#field(); this.clods.fill(this.#list(this.#clodSpots(r), r)); this.stones.fill(this.#list([...this.#stoneSpots(r), ...this.rocks], r)); this.pipes.geometry.dispose(); this.pipes.geometry = this.#pipeShape(); this.printed = null;
+  }
+  /** What the farm shows most of, seen from the Fertobot: the part of the field in front of it. */
+  #ahead() { const to = (s) => s + Math.min(6, Math.max(-6, (FIELD.x0 + FIELD.size / 2 - s) * 0.4)); return { x: to(this.spot.x), z: to(this.spot.z) }; }
+  #list(spots, r = rnd) {
+    const n = spots.length, at = new Float32Array(n * 4), look = new Float32Array(n * 4); spots.forEach((s, i) => { at.set([s.x, s.y ?? groundHeight(s.x, s.z, this.spot), s.z, s.turn ?? r() * 6.283], i * 4); look.set([s.size ?? 1, s.tint ?? r(), r(), 0], i * 4); }); return { at, look };
+  }
   #plant(material, levels, spots, more = {}) {
-    const n = spots.length, at = new Float32Array(n * 4), look = new Float32Array(n * 4); spots.forEach((s, i) => { at.set([s.x, s.y ?? groundHeight(s.x, s.z), s.z, s.turn ?? rnd() * 6.283], i * 4); look.set([s.size ?? 1, s.tint ?? rnd(), rnd(), 0], i * 4); });
-    const p = new Planting(this.group, material, levels, { at, look, ...more }); this.plantings.push(p); return p;
+    const p = new Planting(this.group, material, levels, { ...this.#list(spots), ...more }); this.plantings.push(p); return p;
   }
 
   #ground() {
-    // Tiles from the furrows to the hills: fine where furrows are seen up close, coarse far away. Tiles out of view are
-    // skipped. Each has a skirt that hangs down behind its edge, so no gap shows between fine and coarse.
-    const span = (a, b, d) => { const n = Math.max(1, Math.round((b - a) / d)); return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); }, away = (from, sign) => { const o = [from]; let d = 1.2, x = from; while (Math.abs(x) < 5200) { x += sign * d; o.push(x); d *= 1.2; } return sign < 0 ? o.reverse() : o; };
-    const tile = (xs, zs) => {
-      const X = xs.length + 2, Z = zs.length + 2, pos = new Float32Array(X * Z * 3), nor = new Float32Array(X * Z * 3), idx = new Uint32Array((X - 1) * (Z - 1) * 6), at = (list, i) => list[Math.min(list.length - 1, Math.max(0, i - 1))]; let k = 0;
-      for (let j = 0; j < Z; j++) for (let i = 0; i < X; i++) {
-        const x = at(xs, i), z = at(zs, j), q = (j * X + i) * 3, ex = Math.max(0.015, Math.min(40, 0.3 * (at(xs, i + 1) - at(xs, i - 1)))), ez = Math.max(0.015, Math.min(40, 0.3 * (at(zs, j + 1) - at(zs, j - 1)))), a = (height(x - ex, z) - height(x + ex, z)) / ex, b = (height(x, z - ez) - height(x, z + ez)) / ez, l = Math.hypot(a, 2, b), skirt = i === 0 || j === 0 || i === X - 1 || j === Z - 1;
-        pos[q] = x; pos[q + 1] = height(x, z) - (skirt ? 0.1 + 0.02 * Math.hypot(x, z) : 0); pos[q + 2] = z; nor[q] = a / l; nor[q + 1] = 2 / l; nor[q + 2] = b / l;
-      }
-      for (let j = 0; j < Z - 1; j++) for (let i = 0; i < X - 1; i++) { const a = j * X + i, b = a + X; idx.set([a, b, a + 1, a + 1, b, b + 1], k); k += 6; }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeBoundingSphere(); return g;
-    };
-    const e = FIELD.x0 + FIELD.size, near = -1.6, half = 5.2, mid = 12.4, tiles = [
-      tile(span(near, half, 0.0625), span(near, half, 0.085)), tile(span(half, mid, 0.075), span(near, half, 0.12)), tile(span(near, half, 0.075), span(half, mid, 0.14)), tile(span(half, mid, 0.09), span(half, mid, 0.2)), // the field, near
-      tile(span(mid, e + 0.5, 0.125), span(near, mid, 0.4)), tile(span(near, mid, 0.125), span(mid, e + 0.5, 0.6)), tile(span(mid, e + 0.5, 0.125), span(mid, e + 0.5, 0.7)), // the field, far
-      tile(span(-8, near, 0.13), span(-8, near, 0.13)), tile(span(-8, near, 0.13), span(near, mid, 0.2)), tile(span(near, mid, 0.2), span(-8, near, 0.13)), tile(span(-8, near, 0.16), span(mid, 48, 0.6)), tile(span(mid, 48, 0.6), span(-8, near, 0.16)), // the path
-      tile(span(e + 0.5, 48, 0.3), span(near, 48, 0.8)), tile(span(near, e + 0.5, 0.8), span(e + 0.5, 48, 0.3)),
-      tile(away(-8, -1), span(-8, 48, 2)), tile(away(48, 1), span(-8, 48, 2)), tile(span(-8, 48, 2), away(-8, -1)), tile(span(-8, 48, 2), away(48, 1)), tile(away(-8, -1), away(-8, -1)), tile(away(48, 1), away(-8, -1)), tile(away(-8, -1), away(48, 1)), tile(away(48, 1), away(48, 1))]; // to the hills
-    const m = lit(new THREE.MeshStandardMaterial({ roughness: 1 }), { key: 'land', pars: 'varying vec3 vWorld;', move: [['begin_vertex', 'vWorld = transformed;']], uniforms: { tSoil: { value: this.tex.soil }, uPool: this.pool, uSoak: this.wet }, fragPars: `${LAND} uniform float uSoak;`, fragment: [
+    // Pieces from the furrows to the hills: fine where furrows are seen up close, coarse far away. Those out of view are skipped.
+    const away = (from, sign) => { const o = [from]; let d = 1.2, x = from; while (Math.abs(x) < 5200) { x += sign * d; o.push(x); d *= 1.2; } return sign < 0 ? o.reverse() : o; };
+    const hills = [
+      [away(-8, -1), span(-8, 48, 2)], [away(48, 1), span(-8, 48, 2)], [span(-8, 48, 2), away(-8, -1)], [span(-8, 48, 2), away(48, 1)], [away(-8, -1), away(-8, -1)], [away(48, 1), away(-8, -1)], [away(-8, -1), away(48, 1)], [away(48, 1), away(48, 1)]];
+    const m = this.land = lit(new THREE.MeshStandardMaterial({ roughness: 1 }), { key: 'land', pars: 'varying vec3 vWorld;', move: [['begin_vertex', 'vWorld = transformed;']], uniforms: { tSoil: { value: this.tex.soil }, uPool: this.pool, uSoak: this.wet }, fragPars: `${LAND} uniform float uSoak;`, fragment: [
       ['color_fragment', /* glsl */`{
         vec2 w = vWorld.xz; float near = 1.0 - smoothstep( 14.0, 60.0, length( vRay ) ); const vec3 F = vec3( ${FIELD.x0.toFixed(2)}, ${FIELD.z0.toFixed(2)}, ${FIELD.size.toFixed(2)} );
         vec4 a = texture2D( tSoil, w / 1.35 ), b = texture2D( tSoil, mat2( 0.8, 0.6, - 0.6, 0.8 ) * w / 0.52 + 0.3 ), big = texture2D( tSoil, mat2( 0.6, 0.8, - 0.8, 0.6 ) * w / 13.0 ), huge = texture2D( tSoil, w / 210.0 );
@@ -74,7 +82,22 @@ export class Farm {
       ['lights_physical_fragment', 'float sheen = mix( 0.22, 1.0, max( pool, damp * 0.8 ) ), facing = sheen * mix( 1.0, 0.5, pool ); material.specularColor *= facing; material.specularColorBlended *= facing; material.specularF90 *= sheen;'], // dry soil is too rough to shine
       ['normal_fragment_maps', 'vec2 wave = ripples( vWorld.xz, uRain ) * 0.35; vec3 bent = vec3( - slope.x, 0.0, - slope.y ) * ( 1.0 - 0.4 * damp ); normal = normalize( normal + ( viewMatrix * vec4( bent, 0.0 ) ).xyz ); normal = normalize( mix( normal, ( viewMatrix * vec4( wave.x, 1.0, wave.y, 0.0 ) ).xyz, pool ) );'],
       ['lights_fragment_end', 'if ( pool > 0.01 ) radiance = mix( radiance, texture2D( uHorizon, skyUV( toWorld( reflect( - geometryViewDir, geometryNormal ) ) ) ).rgb, pool );', 'before']] });
-    for (const g of tiles) this.#add(new THREE.Mesh(g, m), false);
+    for (const [xs, zs] of hills) this.#add(new THREE.Mesh(tile(xs, zs, this.spot), m), false); this.#field();
+  }
+  /** The field, and the path round it. */
+  #field() {
+    for (const o of this.near ?? []) { o.removeFromParent(); o.geometry.dispose(); } this.near = [];
+    const lo = -1.6, hi = FIELD.x0 + FIELD.size + 0.5, rank = (d) => (d < 5.2 ? 0 : d < 12.4 ? 1 : 2); // near the Fertobot, further away, far
+    const cuts = (s) => {
+      const c = [lo, ...[-12.4, -5.2, 5.2, 12.4].map((d) => s + d).filter((x) => x > lo + 0.8 && x < hi - 0.8), hi];
+      return [{ a: -8, b: lo, kind: 'path', far: rank(s - lo - 2) }, ...c.slice(1).map((b, i) => ({ a: c[i], b, kind: 'crop', far: rank(Math.abs((c[i] + b) / 2 - s)) })), { a: hi, b: hi + 5.8, kind: 'path', far: rank(hi - s - 2) }, { a: hi + 5.8, b: 48, kind: 'beyond', far: 2 }];
+    };
+    // Points across the ridges and the ruts are close together, along them further apart
+    const gap = (own, other, far, ridges) => (own === 'beyond' ? 0.8 : own === 'path' ? [0.13, 0.13, 0.2][far] : other !== 'crop' ? [0.2, 0.2, 0.6][far] : (ridges ? [0.0625, 0.08, 0.125] : [0.085, 0.15, 0.6])[far]);
+    for (const x of cuts(this.spot.x)) {
+      const runs = []; for (const z of cuts(this.spot.z)) { const far = Math.max(x.far, z.far), dx = gap(x.kind, z.kind, far, true), dz = gap(z.kind, x.kind, far, false), last = runs.at(-1); if (last?.dx === dx && last.dz === dz) last.b = z.b; else runs.push({ a: z.a, b: z.b, dx, dz }); }
+      for (const { a, b, dx, dz } of runs) this.near.push(this.#add(new THREE.Mesh(tile(span(x.a, x.b, dx), span(a, b, dz), this.spot), this.land), false));
+    }
   }
 
   #crop(fine) {
@@ -89,12 +112,14 @@ export class Farm {
     const s = plantShape({ height: 1, give: 0, flutter: 0 }), mat = (name, dark, light) => lit(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: name, pars: `${s.pars} varying vec3 vSpot; varying float vLow;`, vertex: [s.normal, ['project_vertex', 'vSpot = position; vLow = position.y;']], move: [s.move], uniforms: { tSoil: { value: this.tex.soil }, uSoak: this.wet }, fragPars: 'varying vec4 vPlant; varying vec3 vSpot; varying float vLow; uniform sampler2D tSoil; uniform float uSoak;', fragment: [
       ['color_fragment', `vec4 a = texture2D( tSoil, vSpot.xz * 0.16 + vPlant.z ); diffuseColor.rgb = mix( ${dark}, ${light}, clamp( a.b * 0.7 + vPlant.y * 0.6 - 0.1, 0.0, 1.0 ) ) * mix( 1.0, 0.45, uSoak ); occlusion = 0.45 + 0.55 * smoothstep( - 0.7, 0.5, vLow );`], ['roughnessmap_fragment', 'roughnessFactor = mix( 0.95, 0.4, uSoak * 0.8 );']] });
     // The begin_vertex movement replaces the position, so the spot is taken from the raw vertex
-    const clods = [], stones = []; for (let i = 0; i < 5200; i++) { const a = rnd() * 6.283, r = 0.2 + 10 * rnd() ** 0.8, x = Math.cos(a) * r, z = Math.sin(a) * r; if (outside(x, z) > -0.05 || r < 0.24) continue; const k = 0.006 + 0.03 * rnd() ** 4; clods.push({ x, z, y: groundHeight(x, z) + k * 0.25, size: k }); }
-    for (let i = 0; i < 4200; i++) { const x = -5 + rnd() * 22, z = -5 + rnd() * 22, d = outside(x, z); if (d < 0 || d > PATH_WIDTH + 1) continue; const rut = Math.min(Math.abs(d - 1.1), Math.abs(d - 2.4)), k = (0.004 + 0.02 * rnd() ** 5) * (rut < 0.2 ? 0.5 : 1); stones.push({ x, z, y: groundHeight(x, z) + k * 0.2, size: k }); }
-    for (let i = 0; i < 46; i++) { const t = rnd() * 40 - 5, north = rnd() < 0.5, o = -1.1 - PATH_WIDTH - 0.1 - rnd() * 0.7, x = north ? t : o, z = north ? o : t, k = 0.05 + 0.13 * rnd() ** 2; stones.push({ x, z, y: groundHeight(x, z) + k * 0.15, size: k }); }
-    this.#plant(mat('clod', 'vec3( 0.06, 0.031, 0.016 )', 'vec3( 0.215, 0.12, 0.067 )'), [{ shapes: [shape(3, 2, 0.75), shape(5, 2, 0.7)], to: 2.4 }, { shapes: [shape(3, 1, 0.75), shape(5, 1, 0.7)], to: 5 }, { shapes: [shape(3, 0, 0.75)], to: 10 }], clods, { size: 0.1, tall: 0.05, shade: { near: [shape(3, 1, 0.75)], to: 4 } });
-    this.#plant(mat('stone', 'vec3( 0.13, 0.075, 0.05 )', 'vec3( 0.34, 0.27, 0.21 )'), [{ shapes: [shape(7, 2, 0.62), shape(9, 2, 0.7)], to: 3.4 }, { shapes: [shape(7, 1, 0.62), shape(9, 1, 0.7)], to: 8 }, { shapes: [shape(7, 0, 0.62)], to: 22 }], stones, { size: 0.2, tall: 0.1, shade: { near: [shape(7, 1, 0.62)], to: 7 } });
+    const clods = this.#clodSpots(rnd), stones = this.#stoneSpots(rnd), rocks = this.rocks = []; for (let i = 0; i < 46; i++) { const t = rnd() * 40 - 5, north = rnd() < 0.5, o = -1.1 - PATH_WIDTH - 0.1 - rnd() * 0.7, x = north ? t : o, z = north ? o : t, k = 0.05 + 0.13 * rnd() ** 2; rocks.push({ x, z, y: groundHeight(x, z, this.spot) + k * 0.15, size: k }); }
+    this.clods = this.#plant(mat('clod', 'vec3( 0.06, 0.031, 0.016 )', 'vec3( 0.215, 0.12, 0.067 )'), [{ shapes: [shape(3, 2, 0.75), shape(5, 2, 0.7)], to: 2.4 }, { shapes: [shape(3, 1, 0.75), shape(5, 1, 0.7)], to: 5 }, { shapes: [shape(3, 0, 0.75)], to: 10 }], clods, { room: CLODS, size: 0.1, tall: 0.05, shade: { near: [shape(3, 1, 0.75)], to: 4 } });
+    this.stones = this.#plant(mat('stone', 'vec3( 0.13, 0.075, 0.05 )', 'vec3( 0.34, 0.27, 0.21 )'), [{ shapes: [shape(7, 2, 0.62), shape(9, 2, 0.7)], to: 3.4 }, { shapes: [shape(7, 1, 0.62), shape(9, 1, 0.7)], to: 8 }, { shapes: [shape(7, 0, 0.62)], to: 22 }], [...stones, ...rocks], { room: STONES, size: 0.2, tall: 0.1, shade: { near: [shape(7, 1, 0.62)], to: 7 } });
   }
+
+  /** Clods lie round the Fertobot, stones on the path near it. */
+  #clodSpots(rnd) { const { spot } = this, list = []; for (let i = 0; i < CLODS; i++) { const a = rnd() * 6.283, r = 0.2 + 10 * rnd() ** 0.8, x = spot.x + Math.cos(a) * r, z = spot.z + Math.sin(a) * r; if (outside(x, z) > -0.05 || r < 0.24) continue; const k = 0.006 + 0.03 * rnd() ** 4; list.push({ x, z, y: groundHeight(x, z, spot) + k * 0.25, size: k }); } return list; }
+  #stoneSpots(rnd) { const c = this.#ahead(), list = []; for (let i = 0; i < STONES; i++) { const x = c.x - 11 + rnd() * 22, z = c.z - 11 + rnd() * 22, d = outside(x, z); if (d < 0 || d > PATH_WIDTH + 1) continue; const rut = Math.min(Math.abs(d - 1.1), Math.abs(d - 2.4)), k = (0.004 + 0.02 * rnd() ** 5) * (rut < 0.2 ? 0.5 : 1); list.push({ x, z, y: groundHeight(x, z, this.spot) + k * 0.2, size: k }); } return list; }
 
   #neighbours(fine) {
     // The same crop to the north, maize to the west; both ends of the field are framed by more crop
@@ -119,15 +144,20 @@ export class Farm {
     const L = [0, 1, 2, 3], kinds = [[5, true], [23, false], [41, true]].map(([seed, dome]) => [...L.map((d) => tree(seed, d, dome)), tree(seed, 2, dome, true)]), palms = [...L.map((d) => palm(4, d)), palm(4, 0)], near = [], tall = [];
     near.push({ x: -27, z: -9.5, size: 0.95 }, { x: -7.5, z: -37.5, size: 1.1 }, { x: -33, z: -33, size: 1.2 }, { x: 12, z: -39, size: 0.9 }, { x: -30, z: 16, size: 1 }, { x: 27, z: -42, size: 1.15 }, { x: 53, z: -8, size: 1.05 }, { x: 56, z: 20, size: 1.2 }, { x: 24, z: 57, size: 1.1 }, { x: 44, z: 55, size: 1 }, { x: 5, z: 58, size: 0.9 });
     tall.push({ x: -24.5, z: -27, size: 0.95 }, { x: -27.5, z: -24, size: 0.8 }, { x: 19, z: -41, size: 1 }, { x: 58, z: 38, size: 1 }, { x: 54, z: 43, size: 0.85 }, { x: -31, z: 30, size: 1 });
-    for (let i = 0; i < 430; i++) { const a = rnd() * 6.283, d = 85 + 420 * rnd() ** 1.3, line = Math.round((rnd() - 0.5) * 4), x = 16 + Math.cos(a) * d, z = 16 + Math.sin(a) * d, c = rnd() < 0.7, X = c ? Math.round(x / 74 - 0.63) * 74 + 46 + line : x, Z = c ? z : Math.round(z / 58) * 58 - 35 + line; if (Math.hypot(X - 16, Z - 16) < 62) continue; (rnd() < 0.86 ? near : tall).push({ x: X, z: Z, y: height(X, Z), size: 0.7 + rnd() * 0.7 }); }
+    for (let i = 0; i < 430; i++) { const a = rnd() * 6.283, d = 85 + 420 * rnd() ** 1.3, line = Math.round((rnd() - 0.5) * 4), x = 16 + Math.cos(a) * d, z = 16 + Math.sin(a) * d, c = rnd() < 0.7, X = c ? Math.round(x / 74 - 0.63) * 74 + 46 + line : x, Z = c ? z : Math.round(z / 58) * 58 - 35 + line; if (Math.hypot(X - 16, Z - 16) < 62) continue; (rnd() < 0.86 ? near : tall).push({ x: X, z: Z, y: height(X, Z, this.spot), size: 0.7 + rnd() * 0.7 }); }
     const both = (sets, spots, size) => { for (const [material, part] of [[bark, 'wood'], [leaves, 'green']]) { const l = [...L, 4].map((d) => sets.map((k) => k[d][part])); this.#plant(material, [{ shapes: l[0], to: 19 }, { shapes: l[1], to: 62 }, { shapes: l[2], to: 115 }, { shapes: l[3], to: 900 }], spots.map((q) => ({ ...q, turn: (q.x * 7.3 + q.z * 3.1) % 6.283, tint: Math.abs(q.x * 0.37 + q.z * 0.21) % 1 })), { size, tall: 9, shade: { near: l[4], far: l[4], to: 55 } }); } };
     both(kinds, near, 11); both([palms], tall, 14);
   }
 
   /** Black drip pipes along the rows near the Fertobot. */
-  #pipes() {
-    const list = [], c = this.world.crop; for (let r = 0; r < 15; r++) { const x = c.firstRow + r * ROW + 0.11, pts = []; for (let z = FIELD.z0 + 0.25; z < (r < 9 ? 24 : 14); z += z < 7 ? 0.16 : 0.5) { const q = x + 0.03 * Math.sin(z * 1.7 + r) + 0.014 * Math.sin(z * 5.3 + r * 2); if (Math.hypot(q, z) < 0.2) continue; pts.push(V(q, groundHeight(q, z) + 0.012, z)); } list.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.008, 6)); }
-    this.#add(new THREE.Mesh(mergeGeometries(list), lit(new THREE.MeshStandardMaterial({ color: '#15151a', roughness: 0.45 }), { key: 'pipe' })));
+  #pipes() { this.pipes = this.#add(new THREE.Mesh(this.#pipeShape(), lit(new THREE.MeshStandardMaterial({ color: '#15151a', roughness: 0.45 }), { key: 'pipe' }))); }
+  #pipeShape() {
+    const { spot } = this, c = this.world.crop, mid = this.#ahead(), first = Math.min(c.count / c.perRow - 15, Math.max(0, Math.round((mid.x - 6.375 - c.firstRow) / ROW))), rows = Array.from({ length: 15 }, (_, i) => first + i), near = [...rows].sort((a, b) => Math.abs(c.firstRow + a * ROW - spot.x) - Math.abs(c.firstRow + b * ROW - spot.x)).slice(0, 9);
+    return mergeGeometries(rows.map((r) => {
+      const x = c.firstRow + r * ROW + 0.11, long = near.includes(r) ? 18 : 8, end = Math.min(FIELD.z0 + FIELD.size - 0.25, mid.z + long), pts = [];
+      for (let z = Math.max(FIELD.z0 + 0.25, mid.z - long); z < end; z += Math.abs(z - spot.z) < 7 ? 0.16 : 0.5) { const q = x + 0.03 * Math.sin(z * 1.7 + r) + 0.014 * Math.sin(z * 5.3 + r * 2); if (Math.hypot(q - spot.x, z - spot.z) >= 0.2) pts.push(V(q, groundHeight(q, z, spot) + 0.012, z)); }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, 0.008, 6);
+    }));
   }
 
   /** A small farmhouse with a clay-tile roof, beyond the northern field. */
@@ -141,7 +171,7 @@ export class Farm {
     roof(10, 3.5, 4.15, 0, 0.5, 0); roof(10, 3.5, 4.15, 0, 0.5, Math.PI); roof(10, 2.1, 2.62, 2.45, 0.24, 0);
     for (const x of [-4.5, 4.5]) { const t = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 2.7, -2.5, 0, 2.7, 2.5, 0, 4.1, 0], 3)), wall.clone()); lit(t.material, { key: 'plain' }); t.material.side = THREE.DoubleSide; t.geometry.computeVertexNormals(); t.position.x = x; g.add(t); }
     const hay = new THREE.Mesh(haystack(7), std('#d2a95c', 0.95, { vertexColors: true, side: THREE.DoubleSide })); hay.receiveShadow = true; hay.position.set(8, 0, 1.5); casts(hay); g.add(hay);
-    g.position.set(-15.5, height(-15.5, -46), -46); g.rotation.y = 0.42; this.group.add(g);
+    g.position.set(-15.5, height(-15.5, -46, this.spot), -46); g.rotation.y = 0.42; this.group.add(g);
   }
 
   #water() {
@@ -171,8 +201,8 @@ export class Farm {
     // Water gathers in the bottom of a cosine furrow; near the bottom that is a parabola, so area = 4/3 (ROW/pi) level^1.5 / sqrt(RIDGE)
     this.water.visible = soil.pond > 0.0004; this.level.value = -0.35 * RIDGE + Math.pow(soil.pond * 0.75 * Math.PI * Math.sqrt(RIDGE), 2 / 3); if (envMap && this.waterMaterial.envMap !== envMap) { const first = !this.waterMaterial.envMap; this.waterMaterial.envMap = envMap; if (first) this.waterMaterial.needsUpdate = true; } this.waterMaterial.envMapIntensity = env;
     if (this.printed !== herd.steps) {
-      this.printed = herd.steps; const g = this.printMesh.geometry, A = g.attributes.pA, B = g.attributes.pB, list = herd.prints; g.instanceCount = Math.min(720, list.length); this.printMesh.visible = g.instanceCount > 0;
-      list.slice(-720).forEach((p, i) => { const e = Math.max(p.r, 0.03), h = groundHeight(p.x, p.z); A.setXYZW(i, p.x, h, p.z, p.yaw); B.setXYZW(i, p.r, (p.round ? -1 : 1) * Math.max(p.depth, 0.002), (groundHeight(p.x + e, p.z) - groundHeight(p.x - e, p.z)) / (2 * e), (groundHeight(p.x, p.z + e) - groundHeight(p.x, p.z - e)) / (2 * e)); }); A.needsUpdate = B.needsUpdate = true;
+      this.printed = herd.steps; const g = this.printMesh.geometry, A = g.attributes.pA, B = g.attributes.pB, list = herd.prints, y = (x, z) => groundHeight(x, z, this.spot); g.instanceCount = Math.min(720, list.length); this.printMesh.visible = g.instanceCount > 0;
+      list.slice(-720).forEach((p, i) => { const e = Math.max(p.r, 0.03), h = y(p.x, p.z); A.setXYZW(i, p.x, h, p.z, p.yaw); B.setXYZW(i, p.r, (p.round ? -1 : 1) * Math.max(p.depth, 0.002), (y(p.x + e, p.z) - y(p.x - e, p.z)) / (2 * e), (y(p.x, p.z + e) - y(p.x, p.z - e)) / (2 * e)); }); A.needsUpdate = B.needsUpdate = true;
     }
   }
 }

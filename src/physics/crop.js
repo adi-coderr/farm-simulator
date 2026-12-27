@@ -5,7 +5,7 @@ import { FIELD, ROW, groundHeight } from './land.js';
 export const PLANT_KG = 0.22, GAP = 0.46; // leaves and soft stem of one plant; spacing along the row
 
 export class Crop {
-  constructor() {
+  constructor(spot) {
     let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     const X = [], Z = []; this.firstRow = Math.ceil(FIELD.x0 / ROW) * ROW + ROW / 2; this.firstZ = FIELD.z0 + 0.35; this.perRow = 0;
     for (let x = this.firstRow; x < FIELD.x0 + FIELD.size - 0.4; x += ROW) {
@@ -15,9 +15,11 @@ export class Crop {
     const n = (this.count = X.length), f = () => new Float32Array(n);
     this.x = Float32Array.from(X); this.z = Float32Array.from(Z); this.y = f(); this.yaw = f(); this.size = f(); this.tint = f();
     this.eaten = f(); this.flat = f(); this.fx = f(); this.fz = f();
-    for (let i = 0; i < n; i++) { this.y[i] = groundHeight(X[i], Z[i]) - 0.01; this.yaw[i] = rnd() * 6.283; this.size[i] = 0.84 + rnd() * 0.34; this.tint[i] = rnd(); }
-    this.changed = new Set(); this.eatenKg = 0; this.version = 0;
+    for (let i = 0; i < n; i++) { this.yaw[i] = rnd() * 6.283; this.size[i] = 0.84 + rnd() * 0.34; this.tint[i] = rnd(); }
+    this.changed = new Set(); this.eatenKg = 0; this.version = 0; this.settle(spot);
   }
+  /** Stand every plant on the ground, which is levelled round the Fertobot. */
+  settle(spot) { for (let i = 0; i < this.count; i++) this.y[i] = groundHeight(this.x[i], this.z[i], spot) - 0.01; }
   height(i) { return SITE.cropHeight * this.size[i] * (1 - 0.65 * this.eaten[i]) * (1 - 0.75 * this.flat[i]); }
   /** The plant with the lowest cost, or -1. cost(i) returns Infinity to skip one. */
   pick(cost) { let best = -1, low = Infinity; for (let i = 0; i < this.count; i++) { const c = cost(i); if (c < low) { low = c; best = i; } } return best; }

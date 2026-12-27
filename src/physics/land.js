@@ -1,11 +1,23 @@
-// The shape of the land, shared by the physics and the picture. The Fertobot stands at (0, 0), dug in at the
-// north-west corner of the field; the crop runs away to the south (+z) and east (+x). Heights are in metres.
+// The shape of the land, shared by the physics and the picture. (0, 0) is where the Fertobot stands at first, dug in at
+// the north-west corner of the field; the crop runs away to the south (+z) and east (+x). Heights are in metres.
 export const FIELD = { x0: -1.1, z0: -1.1, size: 34 }, ROW = 0.75, RIDGE = 0.12, PATH_Y = -0.055, PATH_WIDTH = 3.5;
 const NEAR = FIELD.x0 - PATH_WIDTH - 1.25, FAR = FIELD.x0 + FIELD.size + PATH_WIDTH + 1.25;
 /** The neighbours' maize, west and east of the field: taller than the Fertobot, so it takes the wind. */
 export const MAIZE = [{ x0: NEAR - 20, x1: NEAR, z0: -4.6, z1: 40, h: 1.8 }, { x0: FAR, x1: FAR + 12, z0: -2, z1: 34, h: 1.8 }];
 export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const bump = (x, mid, half) => Math.exp(-(((x - mid) / half) ** 2));
+
+const EDGE = 1.1, middle = FIELD.x0 + FIELD.size / 2; // the Fertobot is dug in at least this far inside the field
+/**
+ * The spot nearest to a point where the Fertobot can stand: inside the field, in a furrow, so between two rows of plants.
+ * `yaw` is the way it looks, 0 along +z: across the field, towards its middle. In the middle it looks south, which gives
+ * the panel most sun.
+ */
+export function standAt(x, z) {
+  const lo = FIELD.x0 + EDGE, hi = FIELD.x0 + FIELD.size - EDGE, keep = (t) => Math.min(hi, Math.max(lo, t));
+  const X = Math.min(Math.floor(hi / ROW), Math.round(keep(x) / ROW)) * ROW + 0, Z = keep(z) + 0;
+  return { x: X, z: Z, yaw: Math.hypot(middle - X, middle - Z) < 3 ? 0 : Math.atan2(middle - X, middle - Z) };
+}
 
 /**
  * A place on the edge of the field, `s` metres clockwise from the north-west corner: where it is, which way is into the
@@ -26,10 +38,11 @@ export function nearestEdge(x, z, corner = 1) {
 /** Metres outside the field's edge; negative inside it. */
 export const outside = (x, z) => Math.max(FIELD.x0 - x, x - FIELD.x0 - FIELD.size, FIELD.z0 - z, z - FIELD.z0 - FIELD.size);
 
-export function groundHeight(x, z) {
+/** Height of the ground, with the Fertobot at `spot`. */
+export function groundHeight(x, z, spot) {
   const d = outside(x, z);
   if (d < 0.35) { // ridges under the crop rows, level where the stand is dug in
-    const k = smooth(-0.35, 0.2, -d), near = smooth(0.16, 0.42, Math.hypot(x, z));
+    const k = smooth(-0.35, 0.2, -d), near = smooth(0.16, 0.42, Math.hypot(x - spot.x, z - spot.z));
     const ridge = 0.5 - 0.5 * Math.cos((2 * Math.PI * x) / ROW);
     const clods = 0.012 * (Math.sin(x * 21 + Math.sin(z * 9) * 2) * Math.sin(z * 17 + x * 5));
     return k * near * ((ridge - 0.35) * RIDGE + clods) + (1 - near) * 0.006 + (1 - k) * PATH_Y;

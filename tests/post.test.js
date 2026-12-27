@@ -19,7 +19,7 @@ test('panel: steady wind force matches q A Cn worked by hand', () => {
   near(Math.hypot(p.forces.panel.x, p.forces.panel.y, p.forces.panel.z), hand, hand * 0.02, 'N');
 });
 test('panel: wind along the glass still pulls on its frame', () => {
-  const p = new Post(), a = Post.heading({ x: 1, y: 0, z: 0 }), w = { speed: 0, gust: () => null, at: () => ({ x: a.x * 10, y: 0, z: a.z * 10 }) }; for (let i = 0; i < 50; i++) p.step(0.02, w, 1.2, soil(0.2));
+  const p = new Post(), a = p.heading({ x: 1, y: 0, z: 0 }), w = { speed: 0, gust: () => null, at: () => ({ x: a.x * 10, y: 0, z: a.z * 10 }) }; for (let i = 0; i < 50; i++) p.step(0.02, w, 1.2, soil(0.2));
   near(p.forces.panel.x * a.x + p.forces.panel.z * a.z, 0.5 * 1.2 * 100 * 0.025 * 0.42, 0.03, 'N');
 });
 test('wind force does not depend on how many pictures a second are drawn', () => {

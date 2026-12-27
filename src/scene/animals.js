@@ -110,7 +110,7 @@ class Rig {
 
   pose(dt, time, world) {
     const { a, J, P, Q, data } = this, sp = a.sp, k = a.scale, B = BONES, zf = sp.fore.j[4][1], zh = sp.hind.j[4][1], ease = (rate) => 1 - Math.exp(-dt * rate), t = a.phase * TAU, move = Math.min(1, a.speed / 0.5);
-    const under = (end, ahead) => { const l = a.world(sp[end].x * k, ahead * k), r = a.world(-sp[end].x * k, ahead * k); return (groundHeight(l.x, l.z) + groundHeight(r.x, r.z)) / 2 - a.sink; };
+    const under = (end, ahead) => { const l = a.world(sp[end].x * k, ahead * k), r = a.world(-sp[end].x * k, ahead * k); return (groundHeight(l.x, l.z, world.spot) + groundHeight(r.x, r.z, world.spot)) / 2 - a.sink; };
     const yF = under('fore', zf), yH = under('hind', zh); if (this.yF === null) { this.yF = yF; this.yH = yH; } this.yF += (yF - this.yF) * ease(9); this.yH += (yH - this.yH) * ease(9);
     this.trot += ((a.gait === 'trot') - this.trot) * ease(6); this.run += ((a.gait === 'gallop') - this.run) * ease(6); const { trot, run } = this, walk = 1 - Math.max(trot, run), hip = sp.hip;
 
@@ -148,7 +148,7 @@ class Rig {
   #head(dt, time, world, w, pull, local) {
     const { a, J, Q, P, neck, data } = this, B = BONES, sp = a.sp, ease = (r) => 1 - Math.exp(-dt * r), t = a.phase * TAU, move = Math.min(1, a.speed / 0.5), base = this.#at(B.chest, J[B.neckA], V()), scared = a.state === 'flee';
     // Looking round: toward the Fertobot when it has made a noise, otherwise here and there
-    const toPost = wrap(Math.atan2(-a.x, -a.z) - a.heading), idle = 0.55 * Math.sin(time * 0.43 + this.seed * 3) + 0.35 * Math.sin(time * 0.91 + this.seed), want = a.state === 'eat' ? (a.fear > 0.05 ? clamp(toPost, -1.1, 1.1) : idle) : clamp(a.turn * 0.55, -0.6, 0.6) + idle * 0.12;
+    const toPost = wrap(a.bearing + Math.PI - a.heading), idle = 0.55 * Math.sin(time * 0.43 + this.seed * 3) + 0.35 * Math.sin(time * 0.91 + this.seed), want = a.state === 'eat' ? (a.fear > 0.05 ? clamp(toPost, -1.1, 1.1) : idle) : clamp(a.turn * 0.55, -0.6, 0.6) + idle * 0.12;
     this.yaw += (want - this.yaw) * ease(2.6); this.alert += ((a.state === 'eat' && a.headUp > 0.6 ? 1 : 0) - this.alert) * ease(3);
     const stoop = { cow: 0.2, goat: 0.1, boar: 0.06, nilgai: 0.16, chital: 0.12, elephant: 0.03 }[a.key] * (1 - this.alert), nod = move * 0.045 * Math.sin(2 * t + 0.9) + this.run * 0.09 * Math.sin(t), share = [0.28, 0.32, 0.4];
     const pitch = neck.map((n, i) => n.a + (i < 2 ? -stoop - nod + (scared ? -0.3 : 0) : nod * 0.6 + stoop * 0.35 + (scared ? 0.22 : 0)) + Math.sin(time * 0.9 + this.seed) * 0.012), yaw = share.map((f) => this.yaw * f);

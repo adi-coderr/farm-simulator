@@ -4,7 +4,7 @@ import { POWER, PRODUCT, SITE } from '../config.js';
 import { airDensity, betaFromRain, betaFromVisibility, satVapour } from './air.js';
 import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, planeOfArray, sunPosition } from './sun.js';
 import { Wind } from './wind.js';
-import { MAIZE } from './land.js';
+import { FIELD, MAIZE, standAt } from './land.js';
 import { Soil, et0 } from './soil.js';
 import { PANEL_Y, Post, SPREAD } from './post.js';
 import { Crop } from './crop.js';
@@ -29,10 +29,17 @@ export class World {
     this.target = { ...PRESETS.sun };   // what the controls ask for
     this.now = { ...PRESETS.sun };      // what the weather has eased to
     this.year = year; this.day = dayOfYear; this.hour = hour; this.timeScale = 60; this.cameraOn = false;
-    this.wind = new Wind(SITE.cropHeight, rnd, MAIZE); this.soil = new Soil(); this.post = new Post();
-    this.crop = new Crop(); this.herd = new Herd(this.crop, rnd); this.guard = new Guard(rnd);
+    this.spot = standAt(0, 0);          // where the Fertobot stands and which way it looks; the parts below share it
+    this.wind = new Wind(SITE.cropHeight, rnd, MAIZE, this.spot); this.soil = new Soil(); this.post = new Post(this.spot);
+    this.crop = new Crop(this.spot); this.herd = new Herd(this.crop, rnd, this.spot); this.guard = new Guard(rnd);
     this.battery = 0.6 * POWER.batteryWh; this.solarW = 0; this.windNow = 0;
     this.step(0);
+  }
+  /** Dig the Fertobot in at another spot, as near to (x, z) as it can stand. If an animal is there, it goes further along the row. */
+  place(x, z) {
+    const at = standAt(x, z), free = (s) => this.herd.list.every((a) => a.distanceTo(s.x, s.z) > a.reach + 0.5); let to = at;
+    for (let k = 1; k < 2 * FIELD.size && !free(to); k++) for (const side of [1, -1]) { const s = standAt(at.x, at.z + side * k * 0.5); if (free(s)) { to = s; break; } }
+    Object.assign(this.spot, to); this.post.reset(); this.guard.restart(); this.wind.moved(); this.crop.settle(this.spot); this.herd.moved();
   }
   step(dt) {
     const n = this.now, t = this.target, k = 1 - Math.exp(-dt / 1.2);
@@ -93,7 +100,7 @@ export class World {
   /** A falling post flattens the crop under it. */
   #crush() {
     if (this.post.lean < 1.1) { this.crushed = false; return; } if (this.crushed) return; this.crushed = true;
-    for (let y = 0.2; y < PANEL_Y + 0.1; y += 0.15) { const p = this.post.place({ x: 0, y, z: 0 }); this.crop.tread(p.x, p.z, y > 1.2 ? 0.4 : 0.22, 1, p.x, p.z); }
+    for (let y = 0.2; y < PANEL_Y + 0.1; y += 0.15) { const p = this.post.place({ x: 0, y, z: 0 }); this.crop.tread(p.x, p.z, y > 1.2 ? 0.4 : 0.22, 1, p.x - this.spot.x, p.z - this.spot.z); }
   }
   /** Share of an object's contrast left after d metres of this air. */
   contrastAt(d) { return Math.exp(-this.beta * d); }

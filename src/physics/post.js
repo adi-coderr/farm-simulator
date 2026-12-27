@@ -4,10 +4,10 @@
 // that gives the same top movement as beam theory.
 import { PRODUCT as P } from '../config.js';
 import { G } from './air.js';
+import { standAt } from './land.js';
 import { strength, LAYERS, DZ } from './soil.js';
 
 const DEG = Math.PI / 180, DT = 0.001;
-export const YAW = (180 - P.facingDeg) * DEG; // model faces +z (south); turn it to the compass heading
 export const PIPE_BASE = P.stand.height;
 export const PIPE_FOOT = PIPE_BASE + P.collar.bottomHeight, PIPE_HEAD = PIPE_FOOT + P.pipe.length;
 export const PIPE_TOP = PIPE_HEAD + P.collar.topHeight;
@@ -81,7 +81,8 @@ export function soilCapacity(th, depth) {
 }
 
 export class Post {
-  constructor() { this.depth = 0.35; this.tiltDeg = P.panel.tiltDeg; this.reset(); }
+  /** `spot`: where it stands and which way it faces. */
+  constructor(spot = standAt(0, 0)) { this.spot = spot; this.depth = 0.35; this.tiltDeg = P.panel.tiltDeg; this.reset(); }
   reset() {
     this.phi = { x: 0, z: 0 }; this.w = { x: 0, z: 0 };   // stand
     this.top = { x: 0, z: 0 }; this.wt = { x: 0, z: 0 };  // pipe above the hinge
@@ -94,16 +95,18 @@ export class Post {
   get fallen() { return this.lean > 0.9; }
   /** How far the pipe is bent, as the turn of its hinge. */
   get bend() { return { x: this.top.x - this.phi.x, z: this.top.z - this.phi.z }; }
-  /** Where a point fixed to the Fertobot (metres above ground, before leaning) is now. */
-  place(p) {
+  /** Where a point fixed to the Fertobot (metres from its foot, before leaning) is on the farm now. */
+  place(p) { const q = this.offset(p); return v(this.spot.x + q.x, q.y, this.spot.z + q.z); }
+  /** The same, still measured from its foot. */
+  offset(p) {
     const below = this.depth / 2;
     if (p.y < HINGE) { const q = turn(this.phi, v(p.x, p.y + below, p.z)); q.y -= below; return q; }
     const h = turn(this.phi, v(0, HINGE + below, 0)), q = turn(this.top, v(p.x, p.y - HINGE, p.z));
     return v(h.x + q.x, h.y + q.y - below, h.z + q.z);
   }
   /** Product axes (x right, y up, z front) turned to the compass heading, before any lean. */
-  static heading(p) { const c = Math.cos(YAW), s = Math.sin(YAW); return v(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
-  get panelNormal() { const t = this.tiltDeg * DEG; return turn(this.top, Post.heading(v(0, Math.cos(t), Math.sin(t)))); }
+  heading(p) { const c = Math.cos(this.spot.yaw), s = Math.sin(this.spot.yaw); return v(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
+  get panelNormal() { const t = this.tiltDeg * DEG; return turn(this.top, this.heading(v(0, Math.cos(t), Math.sin(t)))); }
   /** Shove: N newtons at most, over 0.3 s, at a height, along a horizontal unit direction. */
   shove(N, height, dir) { this.push = { N, height, dir, t: 0 }; }
 
@@ -114,7 +117,7 @@ export class Post {
     let most = 0, gust = null, n = 0;
     while (this.acc >= DT) { this.acc -= DT; if (n++ % 4 === 0) gust = wind.gust(-wind.speed * this.acc, SPREAD); this.#sub(wind, gust, rho); most = Math.max(most, this.demand); }
     this.peak = Math.max(most, this.peak * Math.exp(-dt / 4));
-    const at = this.place(v(0, PANEL_Y, 0));
+    const at = this.offset(v(0, PANEL_Y, 0));
     this.sway = Math.max(Math.hypot(at.x, at.z), this.sway * Math.exp(-dt / 1.5));
   }
 
@@ -141,7 +144,7 @@ export class Post {
       const F = 0.5 * rho * W * W * P.panel.width * P.panel.depth * cn * Math.sign(wn);
       Fp = v(n.x * F, n.y * F, n.z * F);
       const along = v(w.x - wn * n.x, w.y - wn * n.y, w.z - wn * n.z), L = len(along) || 1;
-      const side = turn(this.top, Post.heading(v(1, 0, 0))), s = Math.min(1, Math.abs(dot(along, side)) / L), t = Math.sqrt(1 - s * s); // edge-on length the wind meets
+      const side = turn(this.top, this.heading(v(1, 0, 0))), s = Math.min(1, Math.abs(dot(along, side)) / L), t = Math.sqrt(1 - s * s); // edge-on length the wind meets
       const e = (-ahead * (s * P.panel.width + t * P.panel.depth)) / L;
       high(v(c0.x + along.x * e, c0.y + along.y * e, c0.z + along.z * e), Fp);
       const k = 0.5 * rho * EDGE_CD * P.panel.thickness * (s * P.panel.depth + t * P.panel.width) * L, Fe = v(along.x * k, along.y * k, along.z * k);
@@ -174,7 +177,7 @@ export class Post {
       const t = this.tiltDeg * DEG;
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
         const lz = (sz * P.panel.depth) / 2;
-        const r = turn(this.top, Post.heading(v((sx * P.panel.width) / 2, PANEL_Y - HINGE - lz * Math.sin(t), lz * Math.cos(t))));
+        const r = turn(this.top, this.heading(v((sx * P.panel.width) / 2, PANEL_Y - HINGE - lz * Math.sin(t), lz * Math.cos(t))));
         const y = arm1.y + r.y - below; if (y >= 0) continue;
         const u = cross(w2, r); u.x += vHinge.x; u.y += vHinge.y; u.z += vHinge.z;
         const N = Math.max(0, -y * 2e4 - u.y * 250), f = (0.5 * N) / Math.max(Math.hypot(u.x, u.z), 0.05);

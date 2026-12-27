@@ -8,7 +8,6 @@ export const PRODUCT = {
   panel: { width: 0.64, depth: 0.42, thickness: 0.025, mass: 3.0, tiltDeg: 20, mountGap: 0.1 }, // (est.)
   arm: { height: 0.72, reach: 0.2, mass: 0.35 },                            // side arm, height on pipe (est.)
   electronicsMass: 1.2,   // battery and boards, low in the pipe (est.)
-  facingDeg: 135,         // compass direction the camera and panel face: south-east, across the field
 };
 
 export const POWER = {

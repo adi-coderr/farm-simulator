@@ -46,12 +46,11 @@ aside h2{font-size:18px;font-weight:700;margin-bottom:10px}
 .animals .here:not(:focus-visible){outline:2px solid var(--navy);outline-offset:-2px}
 .animals .here span{color:var(--navy);font-weight:650}
 .animals :disabled img{opacity:.45}
-.gate{display:grid;grid-template-columns:164px 1fr;gap:14px;align-items:start;margin-top:14px}
-.gate h3{font-size:15px;font-weight:700;line-height:1.25;margin:0 0 4px}
-.gate p{line-height:1.35}.gate .note{margin-top:5px}
+.gate{display:grid;grid-template-columns:164px 1fr;gap:14px;align-items:start;margin-top:10px}.animals+.seg{margin-top:14px}
+.gate p{line-height:1.35}#mapAt{font-weight:600}.gate .note{margin-top:5px}
 #map{width:164px;height:164px;display:block;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
 #map .crop{fill:#a3b57c}#map .field{fill:#8aa35c}#map .path{fill:#c99a72}#maize rect{fill:#6f8a45}
-#map .reach{fill:#f3f0e6;fill-opacity:.62}#map .post{fill:#fff;stroke:var(--navy);stroke-width:.9}
+#map .reach{fill:#f3f0e6;fill-opacity:.62}#post{fill:#fff;stroke:var(--navy);stroke-width:.9}#map.spot #post{fill:var(--bad);stroke:#fff}#map.spot #gate{opacity:.35}
 #windArrow path{fill:var(--ink);stroke:var(--ink);stroke-width:1.1;stroke-linejoin:round}#map text{font-size:4.2px;font-weight:650;text-anchor:middle;fill:var(--ink)}
 #dots circle{fill:#fff;stroke:var(--ink);stroke-width:.8}
 #gate circle{fill:transparent}#gate path{fill:var(--bad);stroke:var(--bad);stroke-width:1.8;stroke-linejoin:round}
