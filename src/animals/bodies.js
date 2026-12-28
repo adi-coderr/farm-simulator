@@ -8,6 +8,8 @@ function noise(x, y, z) {
   for (let c = 0; c < 8; c++) { const a = c & 1, b = (c >> 1) & 1, d = c >> 2; s += hash(i + a, j + b, k + d) * (a ? u : 1 - u) * (b ? v : 1 - v) * (d ? w : 1 - w); } return s;
 }
 const blotch = (x, y, z, f) => 0.62 * noise(x * f, y * f, z * f) + 0.26 * noise(x * f * 2.7, y * f * 2.7, z * f * 2.7) + 0.12 * noise(x * f * 7, y * f * 7, z * f * 7);
+/** Where the white of a body stops on the leg or neck beside it: at a ragged edge, as in a real coat, not little by little. */
+const until = (on, x, y, z, f) => step(0.38, 0.62, on.body + (noise(x * f, y * f, z * f) - 0.5) * 0.5);
 
 export const BODIES = {
   // An Indian zebu: shoulder hump, dewlap, long hanging ears, red coat with white
@@ -37,9 +39,9 @@ export const BODIES = {
     return {
       cell: 0.0135, hair: 0.009, shells: 8, density: 260,
       paint({ x, y, z, n, on, rgb, hex }) {
-        const white = hex('#e6dac8'); let c = mixRgb(rgb, hex('#5e2d1b'), step(1.08, 1.36, y) * 0.5 * (on.body + on.neck));
-        let w = step(0.545, 0.575, blotch(x + 3.1, y * 0.9 + 0.4, z * 0.8 + 1.2, 2.6)) * on.body;
-        w = Math.max(w, step(0.74, 0.6, y + (noise(x * 9, y * 9, z * 9) - 0.5) * 0.1) * on.body); // pale belly
+        const white = hex('#e6dac8'), body = until(on, x, y, z, 11); let c = mixRgb(rgb, hex('#5e2d1b'), step(1.08, 1.36, y) * 0.5 * (on.body + on.neck));
+        let w = step(0.545, 0.575, blotch(x + 3.1, y * 0.9 + 0.4, z * 0.8 + 1.2, 2.6)) * body;
+        w = Math.max(w, step(0.71, 0.64, y + (noise(x * 9, y * 9, z * 9) - 0.5) * 0.14) * body); // pale belly
         w = Math.max(w, step(0.46, 0.38, y + (noise(x * 14, 3, z * 14) - 0.5) * 0.12) * step(0.07, 0.1, y) * on.leg);
         const t = (y - f(0, 0)[1]) * f.dir[1] + (z - f(0, 0)[2]) * f.dir[2]; w = Math.max(w, on.head * step(0.045, 0.028, Math.abs(x) + noise(x * 40, y * 40, z * 40) * 0.012) * step(0.02, 0.08, t) * step(0.42, 0.36, t) * step(0, 0.3, n[1] * f.out[1] + n[2] * f.out[2]));
         return { rgb: mixRgb(c, white, w * 0.95) };
@@ -70,7 +72,7 @@ export const BODIES = {
       cell: 0.0072, hair: 0.02, shells: 11, density: 330,
       paint({ x, y, z, n, on, rgb, hair, hex }) {
         const c = mixRgb(rgb, hex('#3f2514'), step(0.61, 0.67, y + (noise(x * 20, y * 20, z * 20) - 0.5) * 0.05) * 0.85 * on.body);
-        let w = step(0.56, 0.6, blotch(x + 1.9, y + 5.2, z * 0.9 + 2.3, 5)) * on.body; w = Math.max(w, on.body * step(0.42, 0.34, y) * step(0.1, -0.5, n[1]));
+        let w = step(0.56, 0.6, blotch(x + 1.9, y + 5.2, z * 0.9 + 2.3, 5)) * until(on, x, y, z, 22); w = Math.max(w, on.body * step(0.42, 0.34, y) * step(0.1, -0.5, n[1]));
         const t = (y - f(0, 0)[1]) * f.dir[1] + (z - f(0, 0)[2]) * f.dir[2]; w = Math.max(w, (on.head + on.jaw) * step(0.013, 0.005, Math.abs(Math.abs(x) - 0.026)) * step(0.06, 0.09, t) * step(0.2, 0.17, t) * 0.8);
         return { rgb: mixRgb(c, hex('#e3d6c0'), w), hair: hair * (1 - 0.72 * on.leg * step(0.44, 0.34, y) - 0.45 * on.head) }; // short on the legs and face
       },

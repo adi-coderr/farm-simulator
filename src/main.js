@@ -15,6 +15,7 @@ import { Overlay } from './scene/overlay.js';
 import { Footage } from './scene/footage.js';
 import { Cutaway } from './scene/cutaway.js';
 import { World } from './physics/world.js';
+import { outside } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
 import { bindControls, readings } from './ui.js';
 
@@ -34,7 +35,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(38, 1, 0.06, 9000), eye = new THREE.PerspectiveCamera(42, 1, 0.03, 9000), orbit = new OrbitControls(camera, canvas); Object.assign(orbit, { enableDamping: true, minDistance: 0.8, maxDistance: 24, maxPolarAngle: 1.62 });
   const buttons = [...document.querySelectorAll('[data-view]')], views = new Views({ camera, eye, orbit, world, bots, onChange: (name) => buttons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === name)) });
   buttons.forEach((b) => b.addEventListener('click', () => views.set(b.dataset.view)));
-  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera') }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye, animals });
+  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera') }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye, animals, farm });
   let rect = [0, 0, 1, 1], box = { x: 0, y: 0, w: 1, h: 1 }; // where the camera's picture is on the stage: in screen pixels from the bottom, and in page pixels from the top
   const fit = () => { // the camera's picture goes between the heading and the buttons, and has its own size; otherwise the scene fills the stage
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = renderer.getPixelRatio(), on = Boolean(footage.bot); $('feed').hidden = !on; if (!on) { picture.size(w * dpr, h * dpr); return; }
@@ -44,12 +45,16 @@ async function start() {
   const size = () => { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(w, h, false); fit(); views.size(w, h); };
   size(); new ResizeObserver(size).observe(canvas); views.set('front');
 
-  // Click the Fertobot to push it at that point; click another one to choose it. Click a camera to see its picture
+  // Click the Fertobot to push it at that point; click another one to choose it. Click a camera to see its picture. Click an animal to lead it, and then the ground to send it there
   const ray = new THREE.Raycaster(), v = new THREE.Vector3(); let down = null; canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', (e) => {
-    if (!down || views.name === 'eye' || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; const r = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera); const hit = bots.hit(ray), i = bots.cameraAt(camera, r.width, r.height, e.clientX - r.left, e.clientY - r.top, hit); if (i >= 0) watch(i); else if (hit) { if (hit.i === world.chosen) push(Math.max(0.2, hit.point.y)); else choose(hit.i); }
+    if (!down || views.name === 'eye' || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; const r = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera); const hit = bots.hit(ray), i = bots.cameraAt(camera, r.width, r.height, e.clientX - r.left, e.clientY - r.top, hit), found = animals.hit(ray), { herd } = world;
+    if (i >= 0) watch(i); else if (found && found.a.state !== 'flee' && !(hit?.distance < found.distance)) { map.change('herd'); herd.picked = found.a; } else if (hit) { if (hit.i === world.chosen) push(Math.max(0.2, hit.point.y)); else choose(hit.i); } else if (herd.picked) { const p = ground(ray.ray); if (p) herd.send(herd.picked, p.x, p.z); else herd.picked = null; } // a click on the sky lets it go
   });
-  canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || views.name === 'eye') return; const r = canvas.getBoundingClientRect(); canvas.style.cursor = !e.buttons && bots.cameraAt(camera, r.width, r.height, e.clientX - r.left, e.clientY - r.top) >= 0 ? 'pointer' : ''; });
+  /** Where a click meets the crop, or the path beside it. */
+  const ground = ({ origin: o, direction: d }) => { for (const y of [0.3, 0]) { const t = (y - o.y) / d.y, x = o.x + d.x * t, z = o.z + d.z * t, off = outside(x, z); if (t > 0 && off < (y ? 0 : 5)) return { x, z }; } return null; };
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') world.herd.picked = null; });
+  canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || views.name === 'eye') return; const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; ray.setFromCamera(new THREE.Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), camera); canvas.style.cursor = e.buttons ? '' : bots.cameraAt(camera, r.width, r.height, x, y) >= 0 || animals.hit(ray) ? 'pointer' : world.herd.picked && ground(ray.ray) ? 'crosshair' : ''; });
   const watch = (i = world.chosen) => { if (i !== world.chosen) choose(i); canvas.style.cursor = ''; views.set('eye'); $('cameraBox').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }; $('toCamera').addEventListener('click', () => watch()); $('change').addEventListener('click', () => watch());
   // In the camera's picture: scroll or pinch to zoom, drag to move
   const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left - box.x) / box.w, 1 - (e.clientY - r.top - box.y) / box.h]; }, touch = new Map(), looking = () => views.name === 'eye' && footage.live, drop = (e) => touch.delete(e.pointerId);
@@ -64,12 +69,17 @@ async function start() {
   const refit = () => { if (footage.bot) { footage.connect(); fit(); } readings(world, footage); }, save = async () => { const file = await footage.photo(); if (!file) return; const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: `fertobot-${world.chosen + 1}-${world.bot.camera.kind}-${Date.now()}.jpg` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
   const push = (at) => { const d = v.subVectors(orbit.target, camera.position).setY(0).normalize(); world.post.shove(120, at, { x: d.x, z: d.z }); };
   // Send an animal in, as soon as its body is ready, and go along with it (or wait for it at the Fertobot's camera)
-  const send = async (key) => { await animals.studio.ready(key); const a = world.herd.add(key); if (a && views.name !== 'eye') views.set('animals', a); };
+  const send = async (key) => { await animals.studio.ready(key); const a = world.herd.add(key); if (a && world.herd.picked) world.herd.picked = a; if (a && views.name !== 'eye') views.set('animals', a); };
+  // Lead an animal: pick one, send it to a place, or put it there and go and look
+  const lead = {
+    pick: (a) => { world.herd.picked = a; if (views.name === 'animals' && views.animal !== a) views.set('animals', a); }, send: (a, x, z) => { world.herd.picked = a; world.herd.send(a, x, z); },
+    put: (a, x, z) => { world.herd.picked = a; if (world.herd.put(a, x, z) && views.name !== 'eye' && (views.name === 'animals' || !views.sees(a))) views.set('animals', a); },
+  };
   // Dig the chosen Fertobot in at another place, choose another one, or change how many there are. The ground is finest where you go
   const go = () => { bots.match(); farm.place(); rainfall.place(); views.moved(); };
   const place = (x, z) => { world.place(x, z); go(); }, choose = (i) => { world.chosen = i; go(); };
   const count = (n) => { const was = world.bot, more = n > world.bots.length; world.setCount(n); if (more) world.chosen = world.bots.length - 1; if (world.bot !== was) go(); else { bots.match(); farm.place(); rainfall.place(); } };
-  bindControls(world, { push: () => push(1.2), send, place, choose, count, forces: (on) => { overlay.showForces = on; }, camera: { watch, refit, save, leave: () => views.set('front'), finds: (on) => { overlay.showFinds = on; footage.dirty = true; } } });
+  const map = bindControls(world, { push: () => push(1.2), send, place, choose, count, lead, forces: (on) => { overlay.showForces = on; }, camera: { watch, refit, save, leave: () => views.set('front'), finds: (on) => { overlay.showFinds = on; footage.dirty = true; } } });
 
   let last = performance.now(), time = 0, uiAt = -1, seen = world.bot, wasFallen = false, late = 0;
   const frame = (dt) => {
@@ -86,5 +96,5 @@ async function start() {
     overlay.update(cam, eyes); if (eyes && footage.dirty) { footage.show(rect); overlay.finds(footage); } cutaway.update(world); if (time - uiAt > 0.15) { uiAt = time; readings(world, footage); }
   };
   renderer.setAnimationLoop(() => { const t = performance.now(), dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000)); if (footage.bot ? footage.pace(t - last) : picture.pace(t - last)) size(); last = t; frame(dt); });
-  window.fertobot = { world, frame, send, place, choose, count, views, setView: (name) => views.set(name), camera, orbit, renderer, picture, sky, farm, animals, rainfall, bots, scene, cutaway, footage, watch, refit, PANEL_Y }; // for the browser console and automated checks
+  window.fertobot = { world, frame, send, place, choose, count, lead, map, views, setView: (name) => views.set(name), camera, orbit, renderer, picture, sky, farm, animals, rainfall, bots, scene, cutaway, footage, watch, refit, PANEL_Y }; // for the browser console and automated checks
 }

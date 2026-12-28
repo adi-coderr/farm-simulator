@@ -1,5 +1,6 @@
 import { SPECIES } from './animals/species.js';
 import { GUARD, POWER } from './config.js';
+import { inside } from './physics/behaviour.js';
 import { wifi } from './physics/cameras.js';
 import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt, standing } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
@@ -20,7 +21,7 @@ const press = (sel, on) => document.querySelectorAll(sel).forEach((b) => b.setAt
 let held = null; // slider being dragged: do not move it from under the finger
 
 const PICTURES = import.meta.glob('./animals/pictures/*.webp', { eager: true, query: '?url', import: 'default' });
-const DOING = { enter: 'walking in', walk: 'eating', eat: 'eating', roam: 'moving on', visit: 'curious', root: 'digging', groom: 'licking itself', rest: 'resting', dash: 'startled', flee: 'running away', leave: 'walking away' };
+const DOING = { enter: 'walking in', walk: 'eating', eat: 'eating', roam: 'moving on', sent: 'on its way', visit: 'curious', root: 'digging', groom: 'licking itself', rest: 'resting', dash: 'startled', flee: 'running away', leave: 'walking away' };
 /** What to call one: its number says nothing while it is the only one. */
 const nameOf = (world, i = world.chosen) => (world.bots.length > 1 ? `Fertobot ${i + 1}` : 'the Fertobot');
 const doing = (x) => (x.lookFor > 0 && x.state !== 'dash' ? 'looking round' : DOING[x.state]);
@@ -51,14 +52,14 @@ function bindCamera(world, { watch, leave, refit, save, finds }) {
   $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; }); $('finds').addEventListener('change', (e) => finds(e.target.checked)); $('watch').addEventListener('click', () => ($('feed').hidden ? watch() : leave())); $('photo').addEventListener('click', save);
 }
 
-let drawMap = () => {}, drawn = ''; // the map draws itself again when Fertobots have moved, or another one is chosen
-/** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where animals walk in or where the chosen Fertobot stands. */
-function bindMap(world, { place, choose, count }) {
+let drawMap = () => {}, drawHerd = () => {}, drawn = ''; // the map draws itself again when Fertobots have moved, or another one is chosen; the animals on it several times a second
+/** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where an animal goes, where animals walk in, or where the chosen Fertobot stands. */
+function bindMap(world, { place, choose, count, lead }) {
   const { herd } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a) => `${(Math.sin(a) * GUARD.pirRange).toFixed(2)} ${(Math.cos(a) * GUARD.pirRange).toFixed(2)}`, sector = `M0 0 ${rim(-half)}A${GUARD.pirRange} ${GUARD.pirRange} 0 0 0 ${rim(half)}z`;
   $('maize').innerHTML = MAIZE.map((m) => `<rect x="${m.x0}" y="${m.z0}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`).join('');
-  let setting = 'gate', draft = null, grab = null, wait = 0; // draft: the spot you are pointing at; the Fertobot goes there when you let go
+  let setting = 'herd', draft = null, grab = null, wait = 0, who = null, held = false, keys = null; // draft: the spot you are pointing at; the Fertobot or the animal (who) goes there when you let go. held: you carry the animal there by its dot
   const show = () => {
-    const { chosen } = world, many = world.bots.length > 1, spots = world.spots.map((s, i) => (i === chosen && draft) || s), at = spots[chosen], g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = spots.map((s) => Math.hypot(g.x - s.x, g.z - s.z)), first = far.indexOf(Math.min(...far));
+    const { chosen } = world, many = world.bots.length > 1, spots = world.spots.map((s, i) => (setting === 'spot' && i === chosen && draft) || s), at = spots[chosen], g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = spots.map((s) => Math.hypot(g.x - s.x, g.z - s.z)), first = far.indexOf(Math.min(...far));
     const felt = spots.some((s) => { const off = Math.atan2(eat.x - s.x, eat.z - s.z) - s.yaw; return Math.hypot(eat.x - s.x, eat.z - s.z) < GUARD.pirRange && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half; });
     $('gate').setAttribute('transform', `translate(${g.x - g.into.x * 7.5} ${g.z - g.into.z * 7.5}) rotate(${(Math.atan2(g.into.x, -g.into.z) * 180) / Math.PI})`);
     const to = (s) => `translate(${s.x} ${s.z})`, size = many ? 5 : 2.6; $('reach').innerHTML = spots.map((s) => `<path d="${sector}" transform="${to(s)} rotate(${(-s.yaw * 180) / Math.PI})"/>`).join('');
@@ -66,28 +67,49 @@ function bindMap(world, { place, choose, count }) {
     // The wind sign goes in the middle, or else where it is furthest from any Fertobot. Its word is left out when there is no room for it
     const room = (x, z) => Math.min(...spots.map((s) => Math.hypot(s.x - x, s.z - z))); let sign = [16, 13]; if (room(16, 16) < 9) for (let x = 5; x <= 27; x++) for (let z = 5; z <= 26; z++) if (room(x, z) > room(...sign) + 0.01) sign = [x, z];
     const word = room(...sign) > 8.5; $('windSign').setAttribute('transform', `translate(${sign[0]} ${sign[1] - (word && room(16, 16) < 9 ? 3 : 0)})`); $('windSign').lastElementChild.style.display = word ? '' : 'none';
+    animals(); if (setting === 'herd') return;
     if (setting === 'spot') {
       const looks = `looks ${compass((540 - (at.yaw * 180) / Math.PI) % 360)}, across the field.`; set('mapAt', `${many ? `${nameOf(world)}: ` : ''}${many ? placeName(at).replace(/^M/, 'm') : placeName(at)}`); set('mapHow', many ? `Tap or drag on the map to move it. Tap a number to choose another one. It ${looks}` : `Tap or drag on the map to move it. It ${looks}`); set('mapNote', Math.cos(at.yaw) < -0.35 ? 'Its panel faces away from the winter sun here, so it makes less power.' : ''); return;
     }
     const text = `${['North', 'East', 'South', 'West'][g.side]} side, ${far[first].toFixed(0)} m from ${nameOf(world, first)}`; map.setAttribute('aria-valuenow', herd.gate.toFixed(0)); map.setAttribute('aria-valuetext', text); set('mapAt', text);
     set('mapHow', 'Tap the map to set it.'); set('mapNote', `${felt ? 'In' : 'Out of'} reach of ${many ? 'the motion sensors (the pale areas)' : 'the motion sensor (the pale area)'}.`);
   };
+  /** The animals: a drop for each, with its tip where it looks. The one you lead is red, with a line to the place it goes to. */
+  const animals = () => {
+    const { list } = herd, on = setting === 'herd', x = on ? who ?? herd.led : null, dots = $('dots'), box = $('herd'), order = [...list].sort((p, q) => (p === x) - (q === x));
+    while (dots.childElementCount > list.length) dots.lastChild.remove(); while (dots.childElementCount < list.length) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', 'M0-2.5 1.2-.7A1.45 1.45 0 1 1-1.2-.7z'); dots.append(p); }
+    order.forEach((q, i) => { const at = q === x && held ? draft : q, d = dots.children[i]; d.setAttribute('transform', `translate(${at.x.toFixed(1)} ${at.z.toFixed(1)}) rotate(${180 - degrees(q.heading)}) scale(${q.sp.trunk ? 1.4 : 1})`); d.classList.toggle('on', q === x); });
+    const to = x && !held ? draft ?? (x.going ? x.home : null) : null, [line, ring] = $('goal').children; $('goal').style.display = to ? '' : 'none'; if (to) { line.setAttribute('d', `M${x.x.toFixed(1)} ${x.z.toFixed(1)}L${to.x.toFixed(1)} ${to.z.toFixed(1)}`); ring.setAttribute('transform', `translate(${to.x.toFixed(1)} ${to.z.toFixed(1)})`); }
+    $('lead').hidden = !on; box.hidden = !on || list.length < 2; if (!on) return;
+    set('mapAt', x ? `${herd.name(x)}, ${doing(x)}` : list.length ? 'They are all on their way out' : 'No animal in the field'); set('mapHow', !x ? (list.length ? '' : 'Click one above to send it in.') : x.going ? `${Math.round(x.distanceTo(x.home.x, x.home.z))} m to go.` : x.home ? 'It stays round the place you chose.' : 'Tap where it should go, on the map or in the field.'); set('mapNote', x ? 'Drag its dot to put it there at once.' : '');
+    $('put').disabled = !x?.going; $('free').disabled = !x?.home; if (box.hidden) return;
+    while (box.childElementCount > list.length) box.lastChild.remove(); while (box.childElementCount < list.length) { const b = document.createElement('button'); b.innerHTML = '<b></b><span></span>'; box.append(b); }
+    list.forEach((q, i) => { const b = box.children[i], name = herd.name(q), text = doing(q); b.dataset.id = q.id; if (b.lastChild.textContent !== text) b.lastChild.textContent = text; const short = cap(name.replace(/^\w+ (?=[a-z])/, '')); if (b.firstChild.textContent !== short) b.firstChild.textContent = short; b.setAttribute('aria-pressed', String(q === x)); b.setAttribute('aria-label', `${name}, ${text}`); b.disabled = q.state === 'flee'; });
+  };
   const change = (what) => {
-    setting = what; press('[data-set]', (b) => b.dataset.set === what); map.classList.toggle('spot', what === 'spot'); $('mapAt').parentElement.setAttribute('aria-live', what === 'spot' ? 'polite' : 'off');
-    const about = what === 'spot' ? { role: 'application', 'aria-label': 'Where the chosen Fertobot stands. The arrow keys move it.' } : { role: 'slider', 'aria-label': 'Where animals walk in', 'aria-valuemin': 0, 'aria-valuemax': 4 * L };
+    setting = what; press('[data-set]', (b) => b.dataset.set === what); map.dataset.moves = what; if (what !== 'herd') herd.picked = null; $('mapAt').parentElement.setAttribute('aria-live', what === 'spot' ? 'polite' : 'off');
+    const about = what === 'herd' ? { role: 'application', 'aria-label': 'Where the chosen animal goes. The arrow keys move the place.' } : what === 'spot' ? { role: 'application', 'aria-label': 'Where the chosen Fertobot stands. The arrow keys move it.' } : { role: 'slider', 'aria-label': 'Where animals walk in', 'aria-valuemin': 0, 'aria-valuemax': 4 * L };
     for (const k of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext']) map.removeAttribute(k); for (const [k, v] of Object.entries(about)) map.setAttribute(k, v); show();
   };
-  const settle = () => { clearTimeout(wait); const d = draft, { spot } = world; draft = grab = null; if (d && (d.x !== spot.x || d.z !== spot.z)) place(d.x, d.z); show(); };
+  const settle = () => {
+    clearTimeout(wait); const d = draft, a = who, down = held, { spot } = world; draft = grab = who = keys = null; held = false;
+    if (d && a) { if (herd.list.includes(a)) lead[down ? 'put' : 'send'](a, d.x, d.z); } else if (d && (d.x !== spot.x || d.z !== spot.z)) place(d.x, d.z); show();
+  };
   const point = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse());
-  const pick = (p) => { if (setting === 'spot') draft = standAt(p.x, p.y); else herd.enterAt(nearestEdge(p.x, p.y)); show(); };
+  const pick = (p) => { if (setting === 'spot') draft = standAt(p.x, p.y); else if (setting === 'gate') herd.enterAt(nearestEdge(p.x, p.y)); else if (who) draft = herd.room(who, p.x, p.y); show(); };
   map.addEventListener('pointerdown', (e) => {
-    settle(); map.setPointerCapture(e.pointerId); const p = point(e); if (setting !== 'spot') { pick(p); return; }
+    settle(); map.setPointerCapture(e.pointerId); const p = point(e); if (setting === 'gate') { pick(p); return; }
+    if (setting === 'herd') { // a dot: that animal, and it comes along when you drag; elsewhere: the one you lead goes there
+      const off = (a) => a.distanceTo(p.x, p.y), near = herd.list.filter((a) => a.state !== 'flee' && off(a) < (e.pointerType === 'mouse' ? 2.6 : 4.2)).sort((a, b) => off(a) - off(b))[0]; if (near) { grab = p; lead.pick(near); } who = near ?? herd.led; if (near) show(); else pick(p); return;
+    }
     const far = world.spots.map((s) => Math.hypot(s.x - p.x, s.z - p.y)), i = far.indexOf(Math.min(...far)); if (far[i] > 3.4) { pick(p); return; } grab = p; if (i !== world.chosen) choose(i); show(); // you have hold of one: it moves when you drag
   });
-  map.addEventListener('pointermove', (e) => { if (!map.hasPointerCapture(e.pointerId)) return; const p = point(e); if (grab && Math.hypot(p.x - grab.x, p.y - grab.y) < 1.5) return; grab = null; pick(p); });
-  map.addEventListener('pointerup', settle); map.addEventListener('pointercancel', () => { draft = grab = null; show(); });
+  map.addEventListener('pointermove', (e) => { if (!map.hasPointerCapture(e.pointerId)) return; const p = point(e); if (grab && Math.hypot(p.x - grab.x, p.y - grab.y) < 1.5) return; if (grab && who) held = true; grab = null; pick(p); });
+  map.addEventListener('pointerup', settle); map.addEventListener('pointercancel', () => { draft = grab = who = null; held = false; show(); });
   map.addEventListener('keydown', (e) => {
-    if (setting === 'spot') { const by = { ArrowRight: [ROW, 0], ArrowLeft: [-ROW, 0], ArrowDown: [0, 0.5], ArrowUp: [0, -0.5] }[e.key]; if (!by) return; e.preventDefault(); const from = draft ?? world.spot; draft = standAt(from.x + by[0], from.z + by[1]); show(); clearTimeout(wait); wait = setTimeout(settle, 400); return; }
+    const way = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[e.key], soon = () => { show(); clearTimeout(wait); wait = setTimeout(settle, setting === 'spot' ? 400 : 700); };
+    if (setting === 'spot') { if (!way) return; e.preventDefault(); const from = draft ?? world.spot; draft = standAt(from.x + way[0] * ROW, from.z + way[1] * 0.5); soon(); return; }
+    if (setting === 'herd') { if (!way) return; e.preventDefault(); who ??= herd.led; if (!who) return; const from = keys ?? who.home ?? who; keys = inside(from.x + way[0], from.z + way[1]); draft = herd.room(who, keys.x, keys.z); soon(); return; }
     const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 8, PageDown: -8 }[e.key]; if (!by) return; e.preventDefault();
     let s = (herd.gate + by + 4 * L) % (4 * L); const g = edgeAt(s); if (g.u < 1 || g.u > L - 1) s = (Math.round(s / L) * L + Math.sign(by) + 4 * L) % (4 * L); herd.enterAt(s); show(); // step round the corner
   });
@@ -95,7 +117,9 @@ function bindMap(world, { place, choose, count }) {
   // How many, and which one
   const number = (by) => { settle(); count(world.bots.length + by); if (by > 0) change('spot'); botsNow(world); show(); }; $('fewer').addEventListener('click', () => number(-1)); $('more').addEventListener('click', () => number(1));
   $('bots').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; settle(); choose(+b.dataset.bot); botsNow(world); show(); });
-  drawMap = show; change('gate');
+  $('herd').addEventListener('click', (e) => { const a = herd.list.find((q) => q.id === +e.target.closest('button')?.dataset.id); if (!a) return; settle(); lead.pick(a); show(); });
+  $('put').addEventListener('click', () => { const a = herd.led; if (a?.home) lead.put(a, a.home.x, a.home.z); show(); }); $('free').addEventListener('click', () => { const a = herd.led; if (a) herd.free(a); show(); });
+  drawMap = show; drawHerd = animals; change('herd'); return { change: (what) => { settle(); change(what); } };
 }
 
 export function bindControls(world, { push, send, forces, camera, ...field }) {
@@ -125,10 +149,10 @@ export function bindControls(world, { push, send, forces, camera, ...field }) {
     Object.assign(t, PRESETS[b.dataset.preset]); show(); press('[data-preset]', (x) => x === b);
   }));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { world.timeScale = +b.dataset.speed; press('[data-speed]', (x) => x === b); }));
-  bindAnimals(world, send); bindMap(world, field); bindCamera(world, camera); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
+  bindAnimals(world, send); const map = bindMap(world, field); bindCamera(world, camera); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
   $('reset').addEventListener('click', () => world.post.reset());
   $('dry').addEventListener('click', () => world.soil.reset());
-  show(); readings(world);
+  show(); readings(world); return map;
 }
 
 const set = (id, text) => { const e = $(id); if (e.textContent !== text) e.textContent = text; };
@@ -214,8 +238,7 @@ function animalsNow({ herd, crop }) {
     const now = herd.list.filter((x) => x.key === b.dataset.animal).map(doing), n = now.length, same = new Set(now).size === 1, text = !n ? (herd.full ? 'Field is full' : 'Send in') : same ? (n > 1 ? `${n} ${now[0]}` : cap(now[0])) : `${n} in the field`;
     if (b.lastChild.textContent !== text) b.lastChild.textContent = text; b.classList.toggle('here', n > 0); b.disabled = herd.full;
   }
-  const dots = $('dots'); while (dots.childElementCount > herd.list.length) dots.lastChild.remove(); while (dots.childElementCount < herd.list.length) dots.append(document.createElementNS('http://www.w3.org/2000/svg', 'circle'));
-  herd.list.forEach((x, i) => { const c = dots.children[i]; c.setAttribute('cx', x.x.toFixed(1)); c.setAttribute('cy', x.z.toFixed(1)); c.setAttribute('r', x.sp.trunk ? 1.9 : 1.3); });
+  drawHerd();
   const hurt = crop.damaged; set('eaten', crop.eatenKg > 0 || hurt ? `${weight(crop.eatenKg)} of crop eaten, ${hurt || 'no'} ${hurt === 1 ? 'plant' : 'plants'} badly damaged` : 'The crop is untouched');
   $('away').disabled = !herd.list.some((x) => x.state !== 'leave' && x.state !== 'flee'); $('regrow').disabled = !(crop.eatenKg > 0 || hurt); document.querySelector('[data-view=animals]').hidden = !herd.list.length;
 }

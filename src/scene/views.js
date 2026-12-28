@@ -20,12 +20,14 @@ export class Views {
     if (this.auto && !this.flight && this.name && this.name !== 'eye') { if (this.name !== 'animals') { this.#fixed(this.name); this.#jump(); } else if (Math.abs(this.aspect / before - 1) > 0.1) this.#plan(this.animal); }
   }
 
-  set(name, animal = this.world.herd.list.findLast((a) => !gone(a))) {
+  set(name, animal = this.world.herd.led) {
     if (name === 'animals' && !animal) return; const cut = ['', 'eye'].includes(this.name) || name === 'eye';
     this.name = name; this.auto = true; this.empty = 0; this.orbit.enabled = name !== 'eye'; this.animal = null;
     if (name === 'animals') { this.#plan(animal); this.#aim(0); } else if (name !== 'eye') this.#fixed(name);
     this.flight = null; if (!cut) this.#glide(clamp(this.camera.position.distanceTo(this.want.p) / 11, 1.3, 2.8)); if (!this.flight && name !== 'eye') this.#jump(); this.onChange(name);
   }
+  /** Whether you see a place in the field from here. */
+  sees({ x, z }) { const p = this.v.set(x, 0.5, z), far = p.distanceTo(this.camera.position); p.project(this.camera); return far < 22 && p.z < 1 && Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.9; }
   /** The Fertobot stands somewhere else now, or you have chosen another one: go there. */
   moved() { if (this.name === 'eye') return; const name = this.world.post.fallen ? 'fallen' : ['back', 'field'].includes(this.name) ? this.name : 'front'; this.name = ''; this.set(name); }
   #jump() { this.camera.position.copy(this.want.p); this.orbit.target.copy(this.want.t); }
@@ -66,7 +68,7 @@ export class Views {
    *  have come into the maize. Not while it is on its way somewhere: then you just walk along. */
   #settle(a, dt) {
     const c = this.camera.position, t = this.orbit.target; this.rest -= dt; if (a.state === 'enter' || this.flight) return;
-    const lost = hidden(c), busy = !lost && ['roam', 'dash'].includes(a.state), q = this.#lie(c, a.world(0, this.shot.centre), a.forward), turn = wrap(q.to - Math.atan2(t.x - c.x, t.z - c.z)), f = a.forward, behind = f.x * Math.sin(q.to) + f.z * Math.cos(q.to) > 0.88, good = !lost && !behind && (a.distance > FAR || (q.gap > 0 && Math.max(q.hi + turn, -q.lo - turn) < this.across / 2));
+    const lost = hidden(c), busy = !lost && ['roam', 'sent', 'dash'].includes(a.state), q = this.#lie(c, a.world(0, this.shot.centre), a.forward), turn = wrap(q.to - Math.atan2(t.x - c.x, t.z - c.z)), f = a.forward, behind = f.x * Math.sin(q.to) + f.z * Math.cos(q.to) > 0.88, good = !lost && !behind && (a.distance > FAR || (q.gap > 0 && Math.max(q.hi + turn, -q.lo - turn) < this.across / 2));
     if (busy) return; this.poor = good ? 0 : this.poor + dt; if (this.poor < (lost ? 0.2 : 1.5) || (this.rest > 0 && !lost)) return; this.rest = 7;
     const { shot } = this; if (this.#plan(a)) this.#glide(); else this.shot = shot; // nothing better: stay
   }

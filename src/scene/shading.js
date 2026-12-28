@@ -117,7 +117,7 @@ export function lit(material, { key = '', pars = '', move = [], vertex = [], fra
           gl_FragColor.rgb = mix( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb, gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);
   };
   material.customProgramCacheKey = () => `lit|${key}|${leaf}|${air}`;
-  material.userData.shape = { key, pars, move, uniforms }; return material;
+  material.userData.shape = { key, pars, move, uniforms, leaf }; return material;
 }
 
 /** Shadow material with the same movement as the visible one. */
@@ -126,6 +126,14 @@ export function shadowOf(material) {
   m.onBeforeCompile = (shader) => { Object.assign(shader.uniforms, U, uniforms); shader.vertexShader = edit(shader.vertexShader, [['common', `uniform vec3 uSun; ${WIND}\n${pars}`], ...move.filter(([at]) => at !== 'beginnormal_vertex')]); };
   m.customProgramCacheKey = () => `shadow|${key}`; return m;
 }
+
+/** Vertex code that gives a plant's place now and `ago` seconds earlier, for the blur in a camera's picture. `uCarry`: how fast the wind carries its gusts along, in m/s. */
+export function swayOf(material) {
+  const { pars, move, uniforms } = material.userData.shape, code = move.map(([, c]) => c).join('\n').replaceAll('uTime', '( uTime - ago )').replaceAll('windAt( iA.xz )', 'windAt( iA.xz + uDir * uCarry * ago )');
+  return { uniforms: { ...U, ...uniforms }, code: `${LENS} ${WIND}\n${pars} uniform float uCarry; vec3 plantAt( float ago ) { vec3 transformed = position; ${code} return transformed; }` };
+}
+/** Speed of the fastest leaf tips in this wind at the top of the crop, in m/s: the same numbers as in plantShape(). */
+export const leafSpeed = (wind) => 12 * Math.min(wind * 0.0045, 0.035);
 
 const box = (b) => `vec4( ${[b.x0, b.x1, b.z0, b.z1].map((q) => q.toFixed(2)).join(', ')} )`;
 const WIND = /* glsl */`

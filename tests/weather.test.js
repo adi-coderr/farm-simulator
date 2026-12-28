@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { near, seeded, windy } from './helpers.js';
-import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition, twilight } from '../src/physics/sun.js';
+import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition, sunTime, twilight } from '../src/physics/sun.js';
 import { terminalVelocity, betaFromVisibility, airDensity, sampleDrop, mpLambda } from '../src/physics/air.js';
 import { FIELD, MAIZE, RIDGE, ROW, standing } from '../src/physics/land.js';
 import { Wind } from '../src/physics/wind.js';
@@ -12,6 +12,11 @@ test('sun: height at noon and day length', () => {
   near(sunPosition(23, 355, 12).elevation, 43.6, 0.6, 'December noon at 23N');
   assert.ok(sunPosition(23, 80, 8).dir.x > 0, 'morning sun is in the east');
   near(sunPosition(23, 80, 6).elevation, 0, 1, 'equinox sunrise at 6');
+});
+test('sun: rises and sets in Bhopal at the times in the almanac, on Indian Standard Time', () => {
+  const up = (day, clock) => sunPosition(23.26, day, sunTime(clock, day, 77.41, 82.5)).elevation + 0.833, cross = (day, a, b) => { for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (up(day, a) * up(day, m) <= 0) b = m; else a = m; } return a * 60; };
+  near(cross(1, 4, 12), 7 * 60 + 3, 2, '1 January, sunrise'); near(cross(1, 13, 20), 17 * 60 + 46, 2, '1 January, sunset'); near((cross(1, 4, 12) + cross(1, 13, 20)) / 2, 12 * 60 + 24, 1, '1 January, noon');
+  near(cross(332, 13, 20), 17 * 60 + 34.5, 2, '28 November, the earliest sunset'); near(cross(159, 4, 12), 5 * 60 + 33.5, 3, '8 June, the earliest sunrise');
 });
 test('light: clear, overcast, fog and dusk', () => {
   const s = sunPosition(23, 172, 12);

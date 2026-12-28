@@ -36,12 +36,16 @@ export class Animal {
   /** `spots`: where Fertobots stand. */
   constructor(key, x, z, heading, rnd, spots) {
     const sp = SPECIES[key]; this.spots = spots; this.key = key; this.sp = sp; this.id = nextId++; this.rnd = rnd;
-    this.x = x; this.z = z; this.heading = heading; this.speed = 0; this.turn = 0; this.push = { x: 0, z: 0 };
     this.scale = 0.94 + rnd() * 0.1; this.hip = sp.hip * this.scale;
     this.state = 'enter'; this.t = 0; this.plant = -1; this.eatenKg = 0; this.pull = 0; this.carry = 0;
-    this.headUp = 1; this.bite = rnd(); this.fear = 0; this.used = 0; this.sink = 0;
+    this.headUp = 1; this.bite = rnd(); this.fear = 0; this.used = 0;
     this.phase = rnd(); this.offsets = [...GAITS.walk]; this.feed = { x, y: 0.5, z }; this.jitter = [0, 0];
-    this.feet = LEGS.map(([end, side], i) => { const p = this.neutral(i); return { end, side, x: p.x, z: p.z, y: groundHeight(p.x, p.z, spots), down: true, s: 0, fx: p.x, fz: p.z, fy: 0, lift: 0 }; });
+    this.feet = LEGS.map(([end, side]) => ({ end, side })); this.stand(x, z, heading);
+  }
+  /** Stand still at a place, on all four feet. */
+  stand(x, z, heading) {
+    this.x = x; this.z = z; this.heading = heading; this.speed = this.turn = this.sink = 0; this.push = { x: 0, z: 0 };
+    this.feet.forEach((f, i) => { const p = this.neutral(i); Object.assign(f, { x: p.x, z: p.z, y: groundHeight(p.x, p.z, this.spots), down: true, s: 0, fx: p.x, fz: p.z, fy: 0, lift: 0 }); });
   }
   get forward() { return { x: Math.sin(this.heading), z: Math.cos(this.heading) }; }
   /** Point in the body's own axes (side to the left, ahead) to world. */
@@ -52,6 +56,8 @@ export class Animal {
   /** Where the nearest Fertobot stands, and how far that is. */
   get near() { let best = this.spots[0], d = this.distanceTo(best.x, best.z); for (let i = 1; i < this.spots.length; i++) { const s = this.spots[i], q = this.distanceTo(s.x, s.z); if (q < d) { d = q; best = s; } } return best; }
   get distance() { const s = this.near; return this.distanceTo(s.x, s.z); }
+  /** On its way to the place you chose for it. */
+  get going() { return Boolean(this.home) && (this.state === 'sent' || this.state === 'enter'); }
   /** Which way it lies from a spot, as a heading. */
   bearing(spot) { return Math.atan2(this.x - spot.x, this.z - spot.z); }
   get gait() { return this.sp.trunk || froude(this.speed, this.hip) < 0.45 ? 'walk' : froude(this.speed, this.hip) < 2.2 ? 'trot' : 'gallop'; }

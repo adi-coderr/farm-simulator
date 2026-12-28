@@ -21,7 +21,7 @@ Each works by itself, with its own hold in the soil, wind, panel, battery, senso
 
 ## Where a Fertobot stands
 
-The first one starts in the north-west corner of the field. To move the chosen one, press **Fertobot’s place** above the small map, then tap or drag on the map. It is dug in between two rows of plants, at least 1.1 m from the edge, and always looks across the field (in the middle it looks south). Two Fertobots stand at least 2.2 m apart. Everything follows it: the sensor, the camera, shelter from the wind, the light on the panel, and how the animals avoid it.
+The first one starts in the north-west corner of the field. To move the chosen one, press **Fertobot** in the **Map** section, then tap or drag on the map. It is dug in between two rows of plants, at least 1.1 m from the edge, and always looks across the field (in the middle it looks south). Two Fertobots stand at least 2.2 m apart. Everything follows it: the sensor, the camera, shelter from the wind, the light on the panel, and how the animals avoid it.
 
 The panel faces the same way as the camera. On the south side of the field both look north, so the panel makes much less power in winter.
 
@@ -40,7 +40,7 @@ Click the camera on a Fertobot, or **Camera** beside it, to see its live picture
 | At night | Black pictures; with its flash light about 1 m | Black and white by infrared light, up to about 30 m |
 | Power | 1.3 W while the board is awake | 2.2 W all the time, 4.7 W with infrared |
 
-You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines, each pixel counts light and adds noise, exposure and colours need a moment to settle, animals that move in the dark are blurred, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, insects fly through the infrared light on warm nights, wind shakes the post, and weak Wi-Fi slows the pictures down.
+You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines, each pixel counts light and adds noise, exposure and colours need a moment to settle, animals that move and leaves in the wind are blurred in the dark, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, insects fly through the infrared light on warm nights, wind shakes the post, and weak Wi-Fi slows the pictures down.
 
 Measured on real pictures and on pictures from the simulator:
 
@@ -48,12 +48,13 @@ Measured on real pictures and on pictures from the simulator:
 | --- | --- | --- |
 | OV2640, width of a sharp edge at 1600 × 1200 | 1.8–2.2 pixels | 1.9–2.0 pixels |
 | OV2640, red lost towards the corners | 18–35% | 27% |
-| IP camera, width of a sharp edge by day | 1.3–1.5 pixels | 1.4 pixels |
-| IP camera, the same at night | 1.4–2.1 pixels | 1.7–1.8 pixels |
-| IP camera, noise in dark places at night (of 255 levels) | 0.4–1.5 | 0.4–1.5 |
-| IP camera, whole picture every 2 seconds by day | 640 KB | 640–750 KB |
-| IP camera, data by day | 3.4 Mbit/s | 2.8–3.6 Mbit/s |
-| IP camera, data on a still night | 1.4 Mbit/s | 1.2 Mbit/s |
+| IP camera, width of a sharp edge by day | 1.1–1.5 pixels | 1.4 pixels |
+| IP camera, the same at night | 1.2–2.1 pixels | 1.7–1.8 pixels |
+| IP camera, noise in dark places at night (of 255 levels) | 0.3–1.8 | 0.2–1.1 |
+| IP camera, share of the picture sent anew each time where nothing moves, at night | 4% | 5% |
+| IP camera, whole picture every 2 seconds by day | 655 KB | 340–740 KB, less in wind |
+| IP camera, data by day | 3.3 Mbit/s | 3.6–4.0 Mbit/s |
+| IP camera, data on a still night | 1.4 Mbit/s (a lit barn) | 2.4 Mbit/s (a field of leaves) |
 
 The real pictures come from OV2640 modules ([Random Nerd Tutorials](https://randomnerdtutorials.com/esp32-cam-ov2640-camera-settings/), [raphaelbs](https://github.com/raphaelbs/esp32-cam-ai-thinker), [Arducam](https://www.arducam.com/blog/ov2640-vs-ov7670-detailed-comparisons-and-resources/)) and from Hikvision cameras with 4 and 5 MP ([frames](https://zenodo.org/records/15016853), [video](https://zenodo.org/records/6792640)), not from your own two cameras.
 
@@ -68,7 +69,17 @@ What the camera means for the Fertobot:
 
 ## Animals
 
-Cow, goat, wild boar, nilgai, spotted deer and elephant. Press **Entry point** and tap the small map to choose where on the edge of the field they walk in. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints.
+Cow, goat, wild boar, nilgai, spotted deer and elephant. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints. To choose where on the edge of the field they walk in, press **Entry point** in the **Map** section and tap the map.
+
+### Tell an animal where to go
+
+Press **Animals** in the **Map** section. The red dot is the animal you lead: the last one that came in, until you choose another one by its dot, by its button under **Map**, or by clicking it in the picture.
+
+- **Move it:** tap a place on the map. The animal walks there. After you have clicked an animal in the picture, you can also click a place in the field. Press Escape or click the sky to let go of it.
+- **Put it there at once:** drag its dot, or press **Put it there now** while it is on its way.
+- **Keyboard:** the arrow keys on the map move the place.
+
+It then stays round that place and eats there. It goes back to choosing for itself when you press **Let it roam**, or when nothing is left to eat there. If the place is taken by a Fertobot or another animal, or lies outside the field, it goes to the nearest free one. It is still an animal: it looks up, may take fright, and runs from the buzzer.
 
 No two visits are the same. Each animal has its own character (bold or careful, restless or slow) and decides for itself, at random moments:
 
@@ -95,7 +106,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 
 | Part | Method | File |
 | --- | --- | --- |
-| Sun position | Spencer declination, latitude, date and time | `physics/sun.js` |
+| Sun position | Spencer declination, latitude, date and Indian Standard Time | `physics/sun.js` |
 | Moon position and phase | Astronomical Almanac series for the real date, Krisciunas and Schaefer brightness | `physics/sun.js` |
 | Light through cloud | Haurwitz clear sky, Kasten and Czeplak cloud, Erbs split into direct and diffuse | `physics/sun.js` |
 | Colour of the sky and light on the farm | Sunlight scattered by air, haze and clouds, scaled to the figure above | `scene/sky.js` |
@@ -110,7 +121,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
 | Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
 | Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
-| Camera picture | Lens, motion blur, coloured pixels, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, JPEG or H.264 | `scene/footage.js` |
+| Camera picture | Lens, motion blur, coloured pixels, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, sharpening, JPEG or H.264 with the rule by which the x264 encoder skips what has hardly changed | `scene/footage.js` |
 
 ## Simplifications
 
@@ -123,5 +134,5 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - Fog and wind are set separately, so you can choose pairs that rarely happen outdoors, such as dense fog in a gale.
 - The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
 - A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.
-- In the camera's picture, moving animals and a shaking camera cause blur, but moving leaves do not. How often insects fly past at night is an estimate. Dust and spider webs on the lens are left out.
+- How often insects fly past the camera at night is an estimate. Dust and spider webs on the lens are left out.
 - Wind, rain, animals and falling stay in real time when the clock is sped up.

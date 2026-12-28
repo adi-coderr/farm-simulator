@@ -232,6 +232,15 @@ export class Animals {
     }
     return box[0] < 1 && box[2] > -1 && box[1] < 1 && box[3] > -1 ? box : null;
   }
+  /** Which animal a ray meets first, and how far away. Each is a box, a little larger when it is far off, so that small ones can be clicked too. */
+  hit({ ray: { origin: o, direction: d } }) {
+    let first = null; for (const a of this.world.herd.list) {
+      const { sp, scale: k } = a, f = a.forward, x = o.x - a.x, z = o.z - a.z, more = 0.008 * Math.hypot(x, z), wide = sp.girth * k + more; let near = 0, far = Infinity;
+      for (const [p, w, lo, hi] of [[x * f.z - z * f.x, d.x * f.z - d.z * f.x, -wide, wide], [o.y, d.y, 0, sp.height * k + more], [x * f.x + z * f.z, d.x * f.x + d.z * f.z, sp.tail[0][1] * k - more, sp.muzzle[1] * k + more]]) { const u = (lo - p) / w, v = (hi - p) / w; near = Math.max(near, Math.min(u, v)); far = Math.min(far, Math.max(u, v)); }
+      if (near < far && !(first?.distance < near)) first = { a, distance: near };
+    }
+    return first;
+  }
   #hold(camera) {
     const { at, look, state, n } = this.held; let i = 0;
     for (const [a, r] of this.rigs) {

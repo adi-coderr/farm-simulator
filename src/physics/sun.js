@@ -2,6 +2,15 @@
 const D = Math.PI / 180;
 export const SOLAR_CONSTANT = 1361;
 
+/**
+ * The time the sun keeps, from the time on the clock, both in hours. Clocks follow the sun at one longitude, `clockDeg`,
+ * and the sun itself runs up to 16 minutes early or late over the year (Spencer 1971).
+ */
+export function sunTime(clock, dayOfYear, lonDeg, clockDeg) {
+  const g = (2 * Math.PI * (dayOfYear - 1)) / 365;
+  return clock + (lonDeg - clockDeg) / 15 + 3.8197 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+}
+
 /** World axes: +x east, +y up, +z south. `hour` is local solar time. */
 export function sunPosition(latDeg, dayOfYear, hour) {
   const g = (2 * Math.PI * (dayOfYear - 1 + (hour - 12) / 24)) / 365;

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { FOG_BACK, FOG_NEAR, electrons, expose, insects, radius, reading, wifi } from '../physics/cameras.js';
 import { pass, target } from './render.js';
-import { LENS, U } from './shading.js';
+import { LENS, U, leafSpeed, swayOf } from './shading.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), v = (value) => ({ value }), CELLS = [32, 18], DROPS = 8, BUGS = 3, GREY = (128 / 255).toFixed(6), STRIP = [1024, 64];
 
@@ -68,35 +68,65 @@ const OSD = /* glsl */`
     if ( uText < 0.5 ) return vec2( 0.0 ); float h = uTall; vec2 a = vec2( ( uv.x - 0.49 ) * 2.0, ( uv.y - ( 1.0 - 1.35 * h ) ) / h ), b = vec2( ( uv.x - 0.012 ) * 2.0, ( uv.y - 0.35 * h ) / h );
     if ( a.x > 0.0 && a.x < 1.0 && a.y > 0.0 && a.y < 1.0 ) return texture( tText, vec2( a.x, 0.5 + a.y * 0.5 ) ).ra; if ( b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 ) return texture( tText, vec2( b.x, b.y * 0.5 ) ).ra; return vec2( 0.0 );
   }`;
-/** Noise reduction and sharpening. An IP camera also averages over time where nothing moves, which keeps fine detail; where something moves, and in the dark, over more pixels. */
+const GRAIN = /* glsl */`uniform vec3 uNoise; float grain( float y ) { y = max( y, 0.02 ); float x = pow( y, 2.2 ); return min( 0.4545 * y / x, uNoise.z ) * sqrt( x * uNoise.x + uNoise.y ); }`; // noise to expect at this brightness: the tone curve makes it strongest in the dark
+const SOFT = /* glsl */`float soft( sampler2D t ) { return ( texture( t, vUv + uPx * vec2( 1.3, 0.45 ) ).r + texture( t, vUv + uPx * vec2( - 0.45, 1.3 ) ).r + texture( t, vUv + uPx * vec2( - 1.3, - 0.45 ) ).r + texture( t, vUv + uPx * vec2( 0.45, - 1.3 ) ).r ) * 0.25; }`; // the average of the pixels around
+/** Where something moves, for every 8 x 8 pixels: the picture there, or right beside it, differs from the memory by more than noise explains. Compared are averages of 4 x 4 pixels, for the memory lacks the finest texture. */
+const STIR = /* glsl */`
+  uniform sampler2D tIn, tWas; uniform vec2 uPx; ${GRAIN}
+  float at( vec2 p ) { float y = 0.0; vec4 d = vec4( 0.0 ); for ( int i = 0; i < 16; i ++ ) { vec2 q = ( p + vec2( i & 3, i >> 2 ) * 2.0 + 1.0 ) * uPx; float v = texture( tIn, q ).r; y += v / 16.0; d[ ( i >> 1 & 1 ) + ( i >> 3 ) * 2 ] += ( v - texture( tWas, q ).r ) / 4.0; } float s = grain( y ); return max( smoothstep( s * 0.6, s + 0.01, abs( dot( d, vec4( 0.25 ) ) ) ), smoothstep( s * 0.65, s + 0.01, dot( abs( d ), vec4( 0.25 ) ) ) ); }
+  void main() { float m = 0.0; for ( int i = 0; i < 9; i ++ ) m = max( m, at( ( floor( gl_FragCoord.xy ) + vec2( i % 3 - 1, i / 3 - 1 ) ) * 8.0 ) ); color = vec4( m ); }`;
+/** Noise reduction, and for the OV2640 sharpening. An IP camera also averages over time where nothing moves, which keeps fine detail; where something moves, and in the dark, over more pixels. */
 const POLISH = /* glsl */`
-  uniform sampler2D tIn, tWas; uniform vec2 uPx; uniform vec3 uNoise; uniform float uSharp, uKeep, uFresh, uGood; ${OSD}
-  float grain( float y ) { y = max( y, 0.02 ); float x = pow( y, 2.2 ); return min( 0.4545 * y / x, uNoise.z ) * sqrt( x * uNoise.x + uNoise.y ); } // noise to expect at this brightness: the tone curve makes it strongest in the dark
-  float soft( sampler2D t ) { return ( texture( t, vUv + uPx * vec2( 1.3, 0.45 ) ).r + texture( t, vUv + uPx * vec2( - 0.45, 1.3 ) ).r + texture( t, vUv + uPx * vec2( - 1.3, - 0.45 ) ).r + texture( t, vUv + uPx * vec2( 0.45, - 1.3 ) ).r ) * 0.25; }
+  uniform sampler2D tIn, tWas, tStir; uniform vec2 uPx; uniform float uSharp, uKeep, uFresh, uGood; ${GRAIN} ${SOFT}
   void main() {
-    float c = texelFetch( tIn, ivec2( gl_FragCoord.xy ), 0 ).r, b = soft( tIn ), d = c - b, s = grain( b ), still = uFresh < 1.0 ? 1.0 - smoothstep( s * 0.9, s * 2.2 + 0.02, abs( b - soft( tWas ) ) ) : 0.0, m = b;
-    if ( uGood > 0.5 && s > 0.006 ) { // much noise: an average of the alike pixels around, and a safer look at whether anything has moved here
-      float n = 4.0, gone = 0.0; m *= 4.0; for ( int i = 0; i < 12; i ++ ) { float a = float( i ) * 2.39996; vec2 q = vUv + uPx * vec2( cos( a ), sin( a ) ) * ( 2.0 + 0.3 * float( i ) ); float v = texture( tIn, q ).r, k = exp( - ( v - b ) * ( v - b ) / ( 2.5 * s * s ) ); m += v * k; n += k; gone += v - texture( tWas, q ).r; }
-      m /= n; still *= 1.0 - smoothstep( s * 0.45, s + 0.01, abs( gone ) / 12.0 );
+    float c = texelFetch( tIn, ivec2( gl_FragCoord.xy ), 0 ).r, b = soft( tIn ), d = c - b, s = grain( b ), still = uFresh < 1.0 ? ( 1.0 - smoothstep( s * 1.3, s * 2.6 + 0.02, abs( b - soft( tWas ) ) ) ) * ( 1.0 - texture( tStir, vUv ).r ) : 0.0, m = b;
+    if ( uGood > 0.5 && s > 0.006 ) { // much noise: an average of the alike pixels around
+      float n = 4.0; m *= 4.0; for ( int i = 0; i < 12; i ++ ) { float a = float( i ) * 2.39996, v = texture( tIn, vUv + uPx * vec2( cos( a ), sin( a ) ) * ( 2.0 + 0.3 * float( i ) ) ).r, k = exp( - ( v - b ) * ( v - b ) / ( 2.5 * s * s ) ); m += v * k; n += k; } m /= n;
     }
     float y = b + d * mix( mix( uKeep, 1.0 + uSharp, smoothstep( s * 0.8, s * 2.6, abs( d ) ) ), 1.0 + uSharp, still * smoothstep( 0.006, 0.015, s ) ); // fine texture as weak as the noise is lost with it, unless time brings it out
     if ( m != b ) y = mix( y, m, ( 1.0 - smoothstep( s * 0.5, s * 1.5, abs( b - m ) ) ) * ( 1.0 - still * ( 1.0 - 0.85 * smoothstep( 0.02, 0.045, s ) ) ) );
-    y = mix( y, texelFetch( tWas, ivec2( gl_FragCoord.xy ), 0 ).r, still * ( 1.0 - mix( clamp( 0.75 / ( 1.0 + s * 150.0 ), 0.1, 0.7 ), 0.4, smoothstep( 0.03, 0.06, s ) ) ) );
-    vec2 t = osd( vUv ); color = vec4( mix( y, t.r, t.g ) );
+    y = mix( y, texelFetch( tWas, ivec2( gl_FragCoord.xy ), 0 ).r, still * ( 1.0 - mix( clamp( 0.3 / ( 1.0 + s * 150.0 ), 0.04, 0.7 ), 0.1, smoothstep( 0.03, 0.06, s ) ) ) );
+    color = vec4( y );
   }`;
+/** An IP camera sharpens last, so that no bright or dark rims stay behind in its memory where something has moved on; then it writes its text. */
+const CRISP = /* glsl */`
+  uniform sampler2D tIn; uniform vec2 uPx; uniform float uSharp; ${SOFT} ${OSD}
+  void main() { float c = texelFetch( tIn, ivec2( gl_FragCoord.xy ), 0 ).r; vec2 t = osd( vUv ); color = vec4( mix( c + uSharp * ( c - soft( tIn ) ), t.r, t.g ) ); }`;
 // Compression: blocks of 8 x 8 pixels as sums of waves, each rounded to steps. JPEG codes the picture itself, H.264 only what has changed
-const WAVES = 'uniform float uWave[ 64 ]; uniform vec2 uFrom;';
+const ZIGZAG = Array.from({ length: 64 }, (_, i) => i).sort((a, b) => { const d = (a & 7) + (a >> 3), e = (b & 7) + (b >> 3); return d - e || (d % 2 ? a - b : b - a); }); // from broad waves to fine ones
+const WAVES = 'uniform float uWave[ 64 ];';
 const FORTH = /* glsl */`uniform sampler2D tIn, tWas; ${WAVES} uniform float uChange; void main() { ivec2 p = ivec2( gl_FragCoord.xy ), e = textureSize( tIn, 0 ) - 1; int k = p.x & 7; vec2 s = vec2( 0.0 ); for ( int i = 0; i < 8; i ++ ) { ivec2 q = ivec2( min( p.x - k + i, e.x ), p.y ); s += ( texelFetch( tIn, q, 0 ).rg - mix( vec2( 0.5 ), texelFetch( tWas, q, 0 ).rg, uChange ) ) * uWave[ k * 8 + i ]; } color = vec4( s * 255.0, 0.0, 1.0 ); }`;
 const ROUND = /* glsl */`uniform sampler2D tIn; ${WAVES} uniform float uStep[ 64 ], uRound; void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int e = textureSize( tIn, 0 ).y - 1, k = p.y & 7; vec2 s = vec2( 0.0 ); for ( int i = 0; i < 8; i ++ ) s += texelFetch( tIn, ivec2( p.x, min( p.y - k + i, e ) ), 0 ).rg * uWave[ k * 8 + i ]; float w = uStep[ k * 8 + ( p.x & 7 ) ]; color = vec4( sign( s ) * floor( abs( s ) / w + uRound ) * w, 0.0, 1.0 ); }`;
-const BACK = /* glsl */`uniform sampler2D tIn, tBits; uniform float uSkip; ${WAVES} void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int k = p.x & 7; vec2 s = vec2( 0.0 ); if ( uSkip < 0.5 || texelFetch( tBits, p >> 3, 0 ).r > 0.5 ) for ( int i = 0; i < 8; i ++ ) s += texelFetch( tIn, ivec2( p.x - k + i, p.y ), 0 ).rg * uWave[ i * 8 + k ]; color = vec4( s, 0.0, 1.0 ); }`;
+const BACK = /* glsl */`uniform sampler2D tIn, tBits; ${WAVES} void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int k = p.x & 7; vec2 s = vec2( 0.0 ), sent = texelFetch( tBits, p >> 3, 0 ).gb, broad = ( p.y & 7 ) < 2 ? step( 0.5, sent ) : vec2( 0.0 ), fine = step( 1.5, sent ); if ( sent.x + sent.y > 0.5 ) for ( int i = 0; i < 8; i ++ ) s += texelFetch( tIn, ivec2( p.x - k + i, p.y ), 0 ).rg * uWave[ i * 8 + k ] * ( i < 2 ? max( broad, fine ) : fine ); color = vec4( s, 0.0, 1.0 ); }`;
 const JOIN = /* glsl */`uniform sampler2D tIn, tWas; ${WAVES} uniform float uChange; void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int k = p.y & 7; vec2 s = vec2( 0.0 ); for ( int i = 0; i < 8; i ++ ) s += texelFetch( tIn, ivec2( p.x, p.y - k + i ), 0 ).rg * uWave[ i * 8 + k ]; color = vec4( clamp( s / 255.0 + mix( vec2( 0.5 ), texelFetch( tWas, p, 0 ).rg, uChange ), 0.0, 1.0 ), 0.0, 1.0 ); }`;
-/** H.264 smooths small steps between blocks. */
+/** H.264 smooths small steps between blocks, but leaves an edge alone when nothing new was sent on either side. */
 const SMOOTH = /* glsl */`
-  uniform sampler2D tIn; uniform vec3 uSlack; float at( ivec2 p ) { return texelFetch( tIn, clamp( p, ivec2( 0 ), textureSize( tIn, 0 ) - 1 ), 0 ).r; }
-  float edge( ivec2 p, int k, ivec2 way, float c ) { if ( k != 0 && k != 7 ) return 0.0; ivec2 o = k == 0 ? - way : way; float q = at( p + o ), q1 = at( p + 2 * o ), c1 = at( p - o ); if ( abs( c - q ) > uSlack.x || abs( c - c1 ) > uSlack.y || abs( q - q1 ) > uSlack.y ) return 0.0; return clamp( ( ( q - c ) * 4.0 + c1 - q1 ) / 8.0, - uSlack.z, uSlack.z ); }
+  uniform sampler2D tIn, tBits; uniform float uSkip; uniform vec3 uSlack; float at( ivec2 p ) { return texelFetch( tIn, clamp( p, ivec2( 0 ), textureSize( tIn, 0 ) - 1 ), 0 ).r; }
+  float edge( ivec2 p, int k, ivec2 way, float c ) { if ( k != 0 && k != 7 ) return 0.0; ivec2 o = k == 0 ? - way : way; if ( uSkip > 0.5 && texelFetch( tBits, p >> 3, 0 ).g + texelFetch( tBits, ( p + o ) >> 3, 0 ).g < 0.5 ) return 0.0; float q = at( p + o ), q1 = at( p + 2 * o ), c1 = at( p - o ); if ( abs( c - q ) > uSlack.x || abs( c - c1 ) > uSlack.y || abs( q - q1 ) > uSlack.y ) return 0.0; return clamp( ( ( q - c ) * 4.0 + c1 - q1 ) / 8.0, - uSlack.z, uSlack.z ); }
   void main() { ivec2 p = ivec2( gl_FragCoord.xy ); float c = at( p ); color = vec4( c + edge( p, p.x & 7, ivec2( 1, 0 ), c ) + edge( p, p.y & 7, ivec2( 0, 1 ), c ) ); }`;
-/** How many bits each block takes. H.264 leaves a block as it was when hardly anything in it has changed: up to four waves by one step. */
-const BITS = /* glsl */`uniform sampler2D tIn; uniform float uStep[ 64 ], uSkip; uniform vec4 uCost; void main() { ivec2 p = ivec2( gl_FragCoord.xy ) * 8; float n = 0.0, some = 0.0, most = 0.0; for ( int i = 0; i < 64; i ++ ) { vec2 l = abs( texelFetch( tIn, p + ivec2( i & 7, i >> 3 ), 0 ).rg ) / uStep[ i ], on = step( 0.5, l ); some += on.x + on.y; most = max( most, max( l.x, l.y ) ); n += dot( on, uCost.x + uCost.y * log2( l + 1.0 ) ); } color = vec4( some < 0.5 || ( uSkip > 0.5 && some < 4.5 && most < 1.5 ) ? uCost.w : n + uCost.z ); }`;
+/**
+ * How many bits each block takes, and what of it is sent at all: 0 nothing, 1 only the broadest four waves, 2 everything. H.264 leaves a block
+ * as it was when hardly anything in it has changed, by the count that the x264 encoder uses: a wave that changed by one step is worth 3 points
+ * or less, the more empty ones lie before it; by more than one step 9. Fewer than 4 points in a block, or 6 in four neighbours, are not sent;
+ * of colour, below 7 points, only the broad part.
+ */
+const BITS = /* glsl */`
+  uniform sampler2D tIn; uniform float uStep[ 64 ], uSkip, uTint; uniform vec3 uCost; uniform vec2 uBlock; vec2 every, broad;
+  const int WAY[ 64 ] = int[ 64 ]( ${ZIGZAG.join(', ')} );
+  vec2 points( ivec2 b ) {
+    vec2 s = vec2( 0.0 ), gap = vec2( 0.0 ); every = broad = vec2( 0.0 );
+    for ( int i = 0; i < 64; i ++ ) {
+      int k = WAY[ i ]; vec2 l = abs( texelFetch( tIn, b * 8 + ivec2( k & 7, k >> 3 ), 0 ).rg ) / uStep[ k ], on = step( 0.5, l ), n = on * ( uCost.x + uCost.y * log2( l + 1.0 ) + uCost.z * gap ); every += n; if ( uTint > 0.5 && ( k & 54 ) == 0 ) { broad += n; continue; }
+      s += on * mix( 3.0 - step( 4.0, gap ) - step( 12.0, gap ) - step( 24.0, gap ), vec2( 9.0 ), step( 1.5, l ) ); gap = ( gap + 1.0 ) * ( 1.0 - on );
+    }
+    return s;
+  }
+  void main() {
+    ivec2 b = ivec2( gl_FragCoord.xy ); vec2 s = points( b ), n = every, sent = 2.0 * step( 0.01, n );
+    if ( uSkip > 0.5 && uTint > 0.5 ) { vec2 few = 1.0 - step( 7.0, s ); n = mix( n, broad, few ); sent = mix( sent, step( 0.01, n ), few ); }
+    else if ( uSkip > 0.5 && s.x < 6.0 ) { float four = s.x; if ( s.x >= 4.0 ) for ( int i = 1; i < 4; i ++ ) four += points( b ^ ivec2( i & 1, i >> 1 ) ).x; if ( s.x < 4.0 || four < 6.0 ) n = sent = vec2( 0.0 ); }
+    color = vec4( sent.x + sent.y < 0.5 ? uBlock.y : n.x + n.y + uBlock.x, sent, 1.0 );
+  }`;
 /** What the camera's electronics measure: brightness and colour in 32 x 18 places, and the size of the picture. */
 const STATS = /* glsl */`uniform sampler2D tLight, tBits, tBitsC; uniform float uPart; void main() { float n = 0.0; vec2 cell = 1.0 / vec2( ${CELLS.join('.0, ')}.0 ); for ( int y = 0; y < 8; y ++ ) for ( int x = 0; x < 8; x ++ ) { vec2 q = vUv + ( ( vec2( x, y ) + 0.5 ) / 8.0 - 0.5 ) * cell; n += texture( tBits, q ).r + texture( tBitsC, q ).r * uPart; } color = vec4( texture( tLight, vUv ).rgb, n / 64.0 ); }`;
 /** The picture on the screen: `uRect` in screen pixels, `uPart` the part of it you have zoomed in on. */
@@ -123,6 +153,8 @@ const MOVE = {
     uniform sampler2D tAO; uniform vec2 uSize; uniform float uShare; varying vec4 vNow, vWas; varying float vFar;
     void main() { if ( texture2D( tAO, gl_FragCoord.xy / uSize ).g < vFar - 0.3 ) discard; vec2 v = ( vNow.xy / vNow.w - vWas.xy / max( vWas.w, 0.05 ) ) * 0.5 * uShare; gl_FragColor = vec4( v * min( 1.0, 0.09 / max( length( v ), 1e-6 ) ), vFar, 1.0 ); }`,
 };
+/** The same for leaves in the wind, which the plants' own shader moves. */
+const SWAY = (code) => /* glsl */`${code} uniform float uOpen; varying vec4 vNow, vWas; varying float vFar; void main() { vec4 p = viewMatrix * vec4( plantAt( 0.0 ), 1.0 ); vFar = - p.z; gl_Position = vNow = seen( p ); vWas = seen( viewMatrix * vec4( plantAt( uOpen ), 1.0 ) ); }`;
 /** The fastest thing near each of 32 x 18 places. */
 const MOST = /* glsl */`uniform sampler2D tIn; void main() { vec2 n = vec2( textureSize( tIn, 0 ) ), cell = n / vec2( ${CELLS.join('.0, ')}.0 ), best = vec2( 0.0 ); for ( int y = 0; y < 18; y ++ ) for ( int x = 0; x < 18; x ++ ) { vec2 q = ( floor( gl_FragCoord.xy ) - 1.0 + ( vec2( x, y ) + 0.5 ) / 6.0 ) * cell; if ( q.x < 0.0 || q.y < 0.0 || q.x >= n.x || q.y >= n.y ) continue; vec4 m = texelFetch( tIn, ivec2( q ), 0 ); if ( m.a > 0.5 && dot( m.xy, m.xy ) > dot( best, best ) ) best = m.xy; } color = vec4( best, 0.0, 1.0 ); }`;
 
@@ -155,8 +187,8 @@ const LOOK = {
 };
 
 export class Footage {
-  constructor({ renderer, picture, world, sky, eye, animals }) {
-    Object.assign(this, { r: renderer, picture, world, sky, eye, animals, bugs: [], kept: new Map(), movers: new THREE.Scene(), state: 'closed', bot: null, fine: 1, zoom: { x: 0.5, y: 0.5, k: 1 }, dirty: true, drops: [], seed: 1, late: 0 });
+  constructor({ renderer, picture, world, sky, eye, animals, farm }) {
+    Object.assign(this, { r: renderer, picture, world, sky, eye, animals, farm, bugs: [], kept: new Map(), movers: new THREE.Scene(), state: 'closed', bot: null, fine: 1, zoom: { x: 0.5, y: 0.5, k: 1 }, dirty: true, drops: [], seed: 1, late: 0 });
     this.stats = { fps: 0, kb: 0, kbps: 0 }; this.last = new THREE.Quaternion(); this.turn = new THREE.Vector2(); this.q = new THREE.Quaternion();
     this.where = (x, y) => { const u = Math.hypot(x, y), { lens, aspect } = this.camera.is, s = u > 1e-6 ? (2 * radius(lens, Math.atan(u))) / u : 2 * lens.f; return [x * s, y * s * aspect]; };
   }
@@ -168,16 +200,16 @@ export class Footage {
     this.text = Object.assign(document.createElement('canvas'), { width: STRIP[0], height: STRIP[1] * 2 }); rgba.tText.value = this.words = new THREE.CanvasTexture(this.text); this.words.generateMipmaps = false; this.words.minFilter = THREE.LinearFilter; this.osd = rgba;
     s.sensor = pass(SENSOR, { tScene: v(null), tAO: v(null), tGlare: v(null), tSoft: v(null), tMove: v(null), tMost: v(null), uPx: U2(), uRoll: v(this.turn), uShake: U2(), uEven: U2(), uBug: v(Array.from({ length: BUGS * 2 }, () => new THREE.Vector4())), uBugs: v(0), uTint: v(new THREE.Vector3()), uLeak: v(new THREE.Matrix3()), uSeed: v(1), uDrop: v(Array.from({ length: DROPS }, () => new THREE.Vector4())), uDrops: v(0), ...Object.fromEntries('uLight uWell uRead uGain uAO uBeta uVeil uFringe uBlur uEdge uFall uMono uBlack uAspect uHaze uMoves'.split(' ').map((k) => [k, v(0)])) });
     const raw = { tRaw: v(null), tTone: v(null), tSoft: v(null), uWhite: v(new THREE.Vector3(1, 1, 1)), uColour: v(new THREE.Matrix3()), uBlack: v(0), uMono: v(0), uLift: v(0), uLevel: v(1), uLast: v(new THREE.Vector2()), uWide: v(0) }; this.raw = raw;
-    s.luma = pass(LUMA, raw); s.chroma = pass(CHROMA(OSD), { ...raw, uSoft: v(0), ...rgba }); s.polish = pass(POLISH, { tIn: v(null), tWas: v(null), uPx: U2(), uNoise: v(new THREE.Vector3()), uSharp: v(0), uKeep: v(1), uFresh: v(1), uGood: v(0), ...rgba }); s.most = pass(MOST, { tIn: v(null) });
-    const w = { uWave: v(wave) }; s.forth = pass(FORTH, { tIn: v(null), tWas: v(null), uChange: v(0), ...w }); s.round = pass(ROUND, { tIn: v(null), uStep: v(new Float32Array(64)), uRound: v(0.5), ...w }); s.back = pass(BACK, { tIn: v(null), tBits: v(null), uSkip: v(0), ...w }); s.join = pass(JOIN, { tIn: v(null), tWas: v(null), uChange: v(0), ...w });
-    s.smooth = pass(SMOOTH, { tIn: v(null), uSlack: v(new THREE.Vector3()) }); s.bits = pass(BITS, { tIn: v(null), uSkip: v(0), uStep: v(new Float32Array(64)), uCost: v(new THREE.Vector4()) }); s.stats = pass(STATS, { tLight: v(null), tBits: v(null), tBitsC: v(null), uPart: v(0.25) });
+    s.luma = pass(LUMA, raw); s.chroma = pass(CHROMA(OSD), { ...raw, uSoft: v(0), ...rgba }); const calm = { tIn: v(null), tWas: v(null), uPx: U2(), uNoise: v(new THREE.Vector3()) }; s.stir = pass(STIR, calm); s.polish = pass(POLISH, { ...calm, tStir: v(null), uSharp: v(0), uKeep: v(1), uFresh: v(1), uGood: v(0) }); s.crisp = pass(CRISP, { tIn: v(null), uPx: U2(), uSharp: v(0), ...rgba }); s.most = pass(MOST, { tIn: v(null) });
+    const w = { uWave: v(wave) }; s.forth = pass(FORTH, { tIn: v(null), tWas: v(null), uChange: v(0), ...w }); s.round = pass(ROUND, { tIn: v(null), uStep: v(new Float32Array(64)), uRound: v(0.5), ...w }); s.back = pass(BACK, { tIn: v(null), tBits: v(null), ...w }); s.join = pass(JOIN, { tIn: v(null), tWas: v(null), uChange: v(0), ...w });
+    s.smooth = pass(SMOOTH, { tIn: v(null), tBits: v(null), uSkip: v(0), uSlack: v(new THREE.Vector3()) }); s.bits = pass(BITS, { tIn: v(null), uSkip: v(0), uTint: v(0), uStep: v(new Float32Array(64)), uCost: v(new THREE.Vector3()), uBlock: v(new THREE.Vector2()) }); s.stats = pass(STATS, { tLight: v(null), tBits: v(null), tBitsC: v(null), uPart: v(0.25) });
     s.show = pass(SHOW, { tY: v(null), tC: v(null), uRect: v(new THREE.Vector4()), uPart: v(new THREE.Vector4(0, 0, 1, 1)), uOn: v(0), uMono: v(0) });
     this.buffer = new Float32Array(CELLS[0] * CELLS[1] * 4); this.tones = {};
   }
   /** Memory for pictures of this size; about 14 bytes for each pixel. `tall`: colour is stored for every line, not for every other one. */
   #room(w, h, tall) {
     this.#free(); const one = { format: THREE.RedFormat, type: THREE.UnsignedByteType }, two = { format: THREE.RGFormat, type: THREE.UnsignedByteType }, f1 = { format: THREE.RedFormat }, f2 = { format: THREE.RGFormat }, cw = w / 2, ch = tall ? h : h / 2, bw = Math.ceil(w / 8), bh = Math.ceil(h / 8);
-    this.t = { raw: target(w, h, f1), y: target(w, h, one), y2: target(w, h, f1), y3: target(...(tall ? [1, 1] : [w, h]), f1), was: target(w, h, one), now: target(w, h, one), a: target(w, h, f1), b: target(w, h, f1), c: target(cw, ch, two), cWas: target(cw, ch, two), cNow: target(cw, ch, two), ca: target(cw, ch, f2), cb: target(cw, ch, f2), bits: target(bw, bh, f1), bitsC: target(Math.ceil(cw / 8), Math.ceil(ch / 8), f1), move: target(480, Math.round((480 * h) / w), { depthBuffer: true }), most: target(...CELLS, { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }), stats: target(...CELLS, { type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }) };
+    this.t = { raw: target(w, h, f1), y: target(w, h, one), y2: target(w, h, f1), y3: target(...(tall ? [1, 1] : [w, h]), f1), was: target(w, h, one), now: target(w, h, one), a: target(w, h, f1), b: target(w, h, f1), c: target(cw, ch, two), cWas: target(cw, ch, two), cNow: target(cw, ch, two), ca: target(cw, ch, f2), cb: target(cw, ch, f2), stir: target(...(tall ? [1, 1] : [bw, bh]), one), bits: target(bw, bh), bitsC: target(Math.ceil(cw / 8), Math.ceil(ch / 8)), move: target(480, Math.round((480 * h) / w), { depthBuffer: true }), most: target(...CELLS, { magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }), stats: target(...CELLS, { type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }) };
   }
   #free() { if (this.t) for (const t of Object.values(this.t)) t.dispose(); this.t = null; for (const rig of [...this.kept.keys()]) this.#drop(rig); }
   #drop(rig) { const k = this.kept.get(rig); k.m.removeFromParent(); k.m.material.dispose(); k.was.dispose(); this.kept.delete(rig); }
@@ -229,17 +261,25 @@ export class Footage {
     for (const b of this.bugs) { b.t += dt; b.way += (r() - 0.5) * 9 * Math.sqrt(dt); b.x += Math.cos(b.way) * b.v * dt; b.y += Math.sin(b.way) * b.v * dt; b.turn = (b.turn + b.beat * dt) % 1; } this.bugs = this.bugs.filter((b) => b.t < 6 && Math.abs(b.x) < b.d * Math.tan(is.across / 2) * 1.3 && Math.abs(b.y) < b.d * Math.tan(is.tall / 2) * 1.4);
   }
 
+  /** Leaves that the wind moves by a pixel or more while the shutter is open for T seconds. Only then are the plants near the camera drawn once more, to see how far each leaf gets. */
+  #leaves(T) {
+    const { world, farm, picture, movers, t, camera } = this, { U10, crop, h, speed } = world.wind, way = leafSpeed(U10 * (crop.mean(h) + 2.5 * crop.gust(h))) * T * camera.is.lens.f * camera.picture.w; if (way < 2.5) { this.plants?.forEach((q) => (q.m.visible = false)); return 0; } // `way`: how far the fastest leaf tip gets, in pixels, if it is 1 m away; few leaves reach half of that
+    const u = (this.sway ??= { uOpen: v(0), uCarry: v(0), uShare: v(1), tAO: v(null), uSize: v(new THREE.Vector2()) }); u.uOpen.value = T; u.uCarry.value = speed; u.tAO.value = picture.a.texture; u.uSize.value.set(t.move.width, t.move.height);
+    this.plants ??= farm.plantings.flatMap(({ levels }) => levels.flatMap(({ meshes }, i) => meshes.filter(({ mesh }) => mesh.material.userData.shape.leaf).map(({ mesh, g }) => { const { uniforms, code } = swayOf(mesh.material), m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: SWAY(code), fragmentShader: MOVE.fragmentShader, uniforms: { ...uniforms, ...u }, side: THREE.DoubleSide })); m.frustumCulled = false; movers.add(m); return { m, mesh, from: i ? Math.sqrt(levels[i - 1].to) : 1 }; })));
+    let any = 0; for (const q of this.plants) { q.m.visible = q.mesh.visible && way > 2.5 * q.from; if (q.m.visible) any = 1; } return any;
+  }
+
   /** Works out what blurs because it moves while the shutter is open, and whether there is any. `far`: how much of the time since the last picture that is. */
-  #moves(far) {
+  #moves(far, T) {
     const { r, animals, kept, movers, t, eye, p } = this, { is, picture } = this.camera, e = eye.matrixWorld.elements; let most = 0;
     for (const [, rig] of animals.rigs) {
       const s = rig.skeleton, body = rig.meshes.fine?.visible ? rig.meshes.fine : rig.meshes.rough; if (!s.boneTexture || !body) continue; let k = kept.get(rig), now = s.boneMatrices;
       if (!k) { const { width, height } = s.boneTexture.image, was = new THREE.DataTexture(now.slice(), width, height, THREE.RGBAFormat, THREE.FloatType), m = new THREE.Mesh(body.geometry, new THREE.ShaderMaterial({ ...MOVE, uniforms: { tNow: v(null), tWas: v(was), tAO: v(null), uShare: v(0), uSize: v(new THREE.Vector2()), uLens: U.uLens } })); m.frustumCulled = false; movers.add(m); kept.set(rig, (k = { m, was, next: now.slice() })); }
-      const w = k.was.image.data; w.set(k.next); k.next.set(now); k.was.needsUpdate = true; k.m.geometry = body.geometry; const u = k.m.material.uniforms; u.tNow.value = s.boneTexture; u.tAO.value = this.picture.a.texture; u.uShare.value = far; u.uSize.value.set(t.move.width, t.move.height);
+      const w = k.was.image.data; w.set(k.next); k.next.set(now); if (Math.hypot(now[12] - w[12], now[14] - w[14]) > 1 + 15 * this.gone) w.set(now); /* put there: it did not run */ k.was.needsUpdate = true; k.m.geometry = body.geometry; const u = k.m.material.uniforms; u.tNow.value = s.boneTexture; u.tAO.value = this.picture.a.texture; u.uShare.value = far; u.uSize.value.set(t.move.width, t.move.height);
       let way = 0; for (let b = 12; b < rig.bones.length * 16; b += 16) way = Math.max(way, Math.hypot(now[b] - w[b], now[b + 1] - w[b + 1], now[b + 2] - w[b + 2]) / Math.max(Math.hypot(now[b] - e[12], now[b + 2] - e[14]), 0.5)); k.m.visible = way * far * is.lens.f * picture.w > 1; if (k.m.visible) most = Math.max(most, way);
     }
     for (const rig of [...kept.keys()]) if (animals.rigs.get(rig.a) !== rig) this.#drop(rig);
-    if (!most) return 0; const clear = r.getClearAlpha(); r.setClearAlpha(0); r.setRenderTarget(t.move); r.render(movers, eye); r.setClearAlpha(clear); p.most.uniforms.tIn.value = t.move.texture; p.most.draw(r, t.most); return 1;
+    const leaves = this.#leaves(T); if (!most && !leaves) return 0; const clear = r.getClearAlpha(); r.setClearAlpha(0); r.setRenderTarget(t.move); r.render(movers, eye); r.setClearAlpha(clear); p.most.uniforms.tIn.value = t.move.texture; p.most.draw(r, t.most); return 1;
   }
 
   /** The view for everything that is worked out before drawing: wide enough for the whole picture. */
@@ -253,7 +293,7 @@ export class Footage {
     if (blind) this.white = l.tint.map((a) => 1 / a); // this computer cannot measure the picture, so the camera keeps to daylight colours
     const T = clamp(this.X, is.shortest, longest), gain = clamp(this.X / T, 1, is.gain), lit = unit * T, mono = camera.infrared ? 1 : 0; this.exposed = T; this.gain = gain;
     const lamp = camera.candela / nits, haze = lamp * world.beta * FOG_BACK; this.used = { lit, gain, well, mono, glow: haze * Math.exp(-2 * world.beta * FOG_NEAR) / FOG_NEAR }; U.uLens.value.set(2 * lens.f, 2 * lens.f * is.aspect, lens.a, lens.b); U.uLamp.value.set(lamp, lamp, lamp * (mono ? 1 : 0.92), lamp > 0 ? (mono ? 2.2 : 1) : 0); U.uLampAt.value.set(mono ? 0.022 : 0.012, mono ? -0.004 : -0.024, 0); U.uLampWay.value.set(0, 0, -1); U.uGrey.value = mono ? 0.55 + 0.45 * sky.dark : 0; U.uClip.value = Math.min(6e4, (40 * well) / (lit * gain));
-    picture.size(...this.scene, 1); picture.light(scene, eye, (30 * well) / (lit * gain)); const moves = this.#moves(Math.min(1, T / Math.max(this.gone, 1e-3))); U.uLens.value.set(0, 0, 0, 0); U.uLamp.value.w = 0; U.uGrey.value = 0;
+    picture.size(...this.scene, 1); picture.light(scene, eye, (30 * well) / (lit * gain)); const moves = this.#moves(Math.min(1, T / Math.max(this.gone, 1e-3)), T); U.uLens.value.set(0, 0, 0, 0); U.uLamp.value.w = 0; U.uGrey.value = 0;
     const s = p.sensor.uniforms, { chain } = picture, deep = chain.at(-1).texture; set(s, { tScene: picture.scene.texture, tAO: picture.a.texture, tGlare: chain[0].texture, tSoft: chain[Math.min(1, chain.length - 1)].texture, uSeed: (this.seed = (this.seed + 1) % 65521), uLight: lit, uWell: well, uRead: reading(is, gain) * Math.sqrt(full), uGain: gain, uAO: sky.shade * (lamp ? 0.5 : 1), uBeta: world.beta, uVeil: l.veil, uFringe: l.fringe, uBlur: l.blur(w / is.wide), uEdge: l.edge, uFall: l.fall, uMoves: moves, tMove: t.move.texture, tMost: t.most.texture, uBugs: this.bugs.length, uMono: mono, uBlack: l.black, uAspect: is.aspect, uHaze: haze, uDrops: this.drops.length });
     s.uPx.value.set(1 / w, 1 / h); s.uTint.value.set(...l.tint); s.uLeak.value.copy(rows(l.leak)); s.uEven.value.set(...l.even); s.uShake.value.copy(this.turn).multiplyScalar(T / this.read);
     this.bugs.forEach((b, i) => { const at = (q) => this.where((b.x + Math.cos(b.way) * b.v * q) / b.d, (b.y + Math.sin(b.way) * b.v * q) / b.d).map((c) => 0.5 + 0.5 * c), a = at(-T / 2), z = at(T / 2), wide = ((b.size + 0.0007) / b.d) * lens.f, long = Math.hypot(z[0] - a[0], (z[1] - a[1]) / is.aspect); s.uBug.value[2 * i].set(a[0], a[1], z[0] - a[0], z[1] - a[1]); s.uBug.value[2 * i + 1].set(wide, ((0.025 * lamp) / b.d ** 2) * Math.min(1, (2 * wide) / (long + wide)), b.beat * T, b.turn); });
@@ -262,15 +302,16 @@ export class Footage {
     // The camera's processing
     const [shot, floor] = this.#noise(gain, well, mono), change = camera.kind === 'ip4mp' && this.age % (2 * camera.picture.fps) ? 1 : 0; if (this.osd.uText.value) this.#write();
     set(raw, { tRaw: t.raw.texture, tSoft: deep, uMono: mono, uLift: l.lift * (mono ? 0.4 : 1), uLevel: (lit / well) * gain }); raw.uWhite.value.set(...this.white); p.luma.draw(r, t.y); p.chroma.draw(r, t.c);
-    const q = p.polish.uniforms; set(q, { tIn: t.y.texture, tWas: t.y3.texture, uSharp: l.sharp / (1 + 0.1 * (gain - 1)), uKeep: l.keep / (1 + 0.25 * (gain - 1)), uGood: is.always ? 1 : 0, uFresh: is.always && this.age ? 0 : 1 }); q.uNoise.value.set(shot, floor, l.steep); q.uPx.value.set(1 / w, 1 / h); p.polish.draw(r, t.y2);
+    const q = p.polish.uniforms, sharp = l.sharp / (1 + 0.1 * (gain - 1)), last = is.always ? 1 + sharp : 1; set(q, { tIn: t.y.texture, tWas: t.y3.texture, uSharp: is.always ? 0 : sharp, uKeep: l.keep / (1 + 0.25 * (gain - 1)) / last, uGood: is.always ? 1 : 0, uFresh: is.always && this.age ? 0 : 1 }); q.uNoise.value.set(shot, floor, l.steep); q.uPx.value.set(1 / w, 1 / h); if (!q.uFresh.value) { p.stir.draw(r, t.stir); q.tStir.value = t.stir.texture; } p.polish.draw(r, t.y2);
+    if (is.always) { set(p.crisp.uniforms, { tIn: t.y2.texture, uSharp: sharp }); p.crisp.uniforms.uPx.value.set(1 / w, 1 / h); p.crisp.draw(r, t.y); }
 
-    // Compression, first brightness, then colour. The bits are fitted to real encoders; H.264 also follows what moves, which makes changes cheaper
+    // Compression, first brightness, then colour. The bits are fitted to real encoders (Chrome's JPEG, x264): so many for each wave, for each doubling of its size, for each empty wave before it, and for a block with and without content. H.264 also follows what moves, which makes changes cheaper
     const h264 = camera.kind === 'ip4mp', size = 0.625 * 2 ** (this.qp[change] / 6), steps = (table, k) => { for (let i = 0; i < 64; i++) this.table[i] = h264 ? size * k : Math.max(1, table[i] * 0.75); return this.table; }; this.table ??= new Float32Array(64); // 0.75: jpeg_quality 12
     const code = (from, was, a, b, out, table, k, bits) => {
       set(p.forth.uniforms, { tIn: from.texture, tWas: was.texture, uChange: change }); p.forth.draw(r, a); set(p.round.uniforms, { tIn: a.texture, uRound: !h264 ? 0.5 : change ? 0.17 : 0.33 }); p.round.uniforms.uStep.value.set(steps(table, k)); p.round.draw(r, b);
-      p.bits.uniforms.tIn.value = b.texture; p.bits.uniforms.uStep.value.set(this.table); p.bits.uniforms.uCost.value.set(...(!h264 ? [3.04, 1.4, -2.33, 6.33] : change ? [0.55, 0.4, 0.4, 0.06] : [2.1, 1.5, 1.5, 0.06])); p.bits.uniforms.uSkip.value = p.back.uniforms.uSkip.value = change; p.bits.draw(r, bits); set(p.back.uniforms, { tIn: b.texture, tBits: bits.texture }); p.back.draw(r, a); set(p.join.uniforms, { tIn: a.texture, tWas: was.texture, uChange: change }); p.join.draw(r, out);
+      p.bits.uniforms.tIn.value = b.texture; p.bits.uniforms.uStep.value.set(this.table); p.bits.uniforms.uCost.value.set(...(!h264 ? [3.04, 1.4, 0] : change ? [0, 2.26, 0.52] : [3.79, 0, 0.85])); p.bits.uniforms.uBlock.value.set(...(h264 ? [0.06, 0.06] : [-2.33, 6.33])); p.bits.uniforms.uSkip.value = change; p.bits.uniforms.uTint.value = table === JPEG_C ? 1 : 0; p.bits.draw(r, bits); set(p.back.uniforms, { tIn: b.texture, tBits: bits.texture }); p.back.draw(r, a); set(p.join.uniforms, { tIn: a.texture, tWas: was.texture, uChange: change }); p.join.draw(r, out);
     };
-    code(t.y2, t.was, t.a, t.b, h264 ? t.y : t.now, JPEG_Y, 1, t.bits); if (h264) { p.smooth.uniforms.tIn.value = t.y.texture; p.smooth.uniforms.uSlack.value.set(size * 1.4, size * 0.38, size * (change ? 0.08 : 0.16)).divideScalar(255); p.smooth.draw(r, t.now); } code(t.c, t.cWas, t.ca, t.cb, t.cNow, JPEG_C, 0.9, t.bitsC);
+    code(h264 ? t.y : t.y2, t.was, t.a, t.b, h264 ? t.y : t.now, JPEG_Y, 1, t.bits); if (h264) { set(p.smooth.uniforms, { tIn: t.y.texture, tBits: t.bits.texture, uSkip: change }); p.smooth.uniforms.uSlack.value.set(size * 1.4, size * 0.38, size * (change ? 0.08 : 0.16)).divideScalar(255); p.smooth.draw(r, t.now); } code(t.c, t.cWas, t.ca, t.cb, t.cNow, JPEG_C, 0.9, t.bitsC);
     [t.was, t.now] = [t.now, t.was]; if (h264) [t.y2, t.y3] = [t.y3, t.y2]; [t.cWas, t.cNow] = [t.cNow, t.cWas]; this.age++; this.dirty = true;
 
     // Measure this picture; the answer comes a moment later and is used for the next ones

@@ -2,7 +2,7 @@
 // wind, sway, falling drops and animals always run in real time.
 import { SITE } from '../config.js';
 import { airDensity, betaFromRain, betaFromVisibility, satVapour } from './air.js';
-import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition } from './sun.js';
+import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition, sunTime } from './sun.js';
 import { Wind } from './wind.js';
 import { APART, FIELD, MAIZE, standAt, standNext } from './land.js';
 import { Soil, et0 } from './soil.js';
@@ -83,9 +83,9 @@ export class World {
     this.beta = betaFromVisibility(n.visibility) + betaFromRain(n.rain);
 
     // Light
-    this.sun = sunPosition(SITE.latitudeDeg, this.day, this.hour);
+    const solar = sunTime(this.hour, this.day, SITE.longitudeDeg, SITE.clockDeg); this.sun = sunPosition(SITE.latitudeDeg, this.day, solar);
     const weather = { cloud: n.cloud, rain: n.rain, fogBeta: this.fogBeta }; this.light = irradiance(this.sun, weather);
-    this.moon = moonPosition(SITE.latitudeDeg, SITE.longitudeDeg, this.year, this.day, this.hour); this.moon.light = moonlight(this.moon, weather);
+    this.moon = moonPosition(SITE.latitudeDeg, SITE.longitudeDeg, this.year, this.day, solar); this.moon.light = moonlight(this.moon, weather);
     this.lux = (this.light.ghi + this.moon.light.ghi) * LUMENS_PER_WATT + 0.002 * (1 - 0.7 * n.cloud); // plus stars
 
     // Wind, animals and Fertobots, in real time

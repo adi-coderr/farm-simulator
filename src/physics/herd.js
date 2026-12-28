@@ -3,7 +3,7 @@
 import { SPECIES } from '../animals/species.js';
 import { Animal, backgroundLevel, buzzerLevel } from './animals.js';
 import { G } from './air.js';
-import { elsewhere, follow, lookUp, passes, temper, think } from './behaviour.js';
+import { elsewhere, follow, inside, lead, lookUp, passes, temper, think } from './behaviour.js';
 import { FIELD, edgeAt, nearestEdge, outside } from './land.js';
 import { saturation } from './soil.js';
 
@@ -12,20 +12,44 @@ export const HERD_MAX = 8, GATE = 4.3, LANE = 1.7; // LANE: metres outside the f
 
 export class Herd {
   /** `gate`: where animals walk in, in metres clockwise round the field from its north-west corner. `spots`: where Fertobots stand. */
-  constructor(crop, rnd, spots) { this.crop = crop; this.rnd = rnd; this.spots = spots; this.list = []; this.prints = []; this.steps = 0; this.gate = GATE; this.chosen = false; }
+  constructor(crop, rnd, spots) { this.crop = crop; this.rnd = rnd; this.spots = spots; this.list = []; this.prints = []; this.steps = 0; this.gate = GATE; this.chosen = false; this.picked = null; }
   /** You choose where they walk in; until you do, it is the edge nearest to what the first Fertobot watches. */
   enterAt(s) { this.gate = s; this.chosen = true; }
   /** Fertobots stand somewhere else now. */
   moved() {
     const { crop: c, spots } = this, spot = spots[0], ahead = (GATE + FIELD.x0) * Math.SQRT2; if (!this.chosen) this.gate = nearestEdge(spot.x + Math.sin(spot.yaw) * ahead + 1e-6, spot.z + Math.cos(spot.yaw) * ahead);
     for (const a of this.list) if (a.plant >= 0 && c.post[a.plant] < a.sp.girth + 1.1) { a.plant = -1; a.carry = 0; } // too close to it now: look for another plant
-    for (const a of this.list) if (['roam', 'visit', 'dash'].includes(a.state) || (a.state !== 'enter' && spots.some((s) => Math.hypot(a.zone.x - s.x, a.zone.z - s.z) < a.sp.girth + 1.8))) { a.zone = elsewhere(this, a); if (['visit', 'dash'].includes(a.state)) { a.state = 'roam'; a.t = 0; } }
+    const close = (a, p) => spots.some((s) => Math.hypot(p.x - s.x, p.z - s.z) < a.sp.girth + 1.8); for (const a of this.list) if (a.home && close(a, a.home)) this.send(a, a.home.x, a.home.z);
+    for (const a of this.list) if (['roam', 'visit', 'dash'].includes(a.state) || (!['enter', 'sent'].includes(a.state) && close(a, a.zone))) { a.zone = elsewhere(this, a); if (['visit', 'dash'].includes(a.state)) { a.state = 'roam'; a.t = 0; } }
+  }
+
+  /** The one that you lead: the one you picked, or else the last that came in. */
+  get led() { const { picked: p, list } = this; return p && p.state !== 'flee' ? p : list.findLast((a) => a.state !== 'flee' && a.state !== 'leave') ?? null; }
+  /** What to call one: its number says nothing while it is the only one of its kind. */
+  name(a) { return a.no > 1 || this.list.some((b) => b !== a && b.key === a.key) ? `${a.sp.name} ${a.no}` : a.sp.name; }
+  /** You tell one where to go: it walks there and stays round that place. Gives the place, or nothing while it runs from the buzzer. */
+  send(a, x, z) { if (a.state === 'flee') return null; const at = this.room(a, x, z); if (a.state === 'enter') a.home = at; else lead(a, at, 'sent'); return at; } // one that is still outside comes in where all do, and goes on from there
+  /** You put one down somewhere, there and then. It faces the way it did, unless its head or tail would touch another one. */
+  put(a, x, z) {
+    if (a.state === 'flee') return null; const at = this.room(a, x, z), ends = (b, p, h) => [b.sp.muzzle[1], b.sp.tail[0][1]].map((l) => ({ x: p.x + Math.sin(h) * l * b.scale, z: p.z + Math.cos(h) * l * b.scale }));
+    const near = this.list.filter((b) => b !== a && b.distanceTo(at.x, at.z) < 2 * (a.reach + b.reach)).map((b) => [b, ...ends(b, b, b.heading)]), clear = (h) => { const [p, q] = ends(a, at, h); return Math.min(9, ...near.map(([b, s, t]) => Math.min(passes(p, q, s), passes(p, q, t), passes(s, t, p), passes(s, t, q)) - a.sp.girth - b.sp.girth)); };
+    const ways = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, Math.PI].map((t) => wrap(a.heading + t)); a.stand(at.x, at.z, ways.find((h) => clear(h) > 0.15) ?? ways.reduce((p, q) => (clear(q) > clear(p) ? q : p)));
+    lead(a, at, 'walk'); a.edge = a.carry = 0; a.headUp = 1; const nose = a.world(0, a.reach); for (const p of [a.feed, a.aim]) Object.assign(p, { x: nose.x, z: nose.z, y: 0.3 }); return at;
+  }
+  /** It goes where it likes again. */
+  free(a) { a.home = null; if (a.state === 'sent') { a.zone = elsewhere(this, a); a.state = 'roam'; a.t = 0; } }
+  /** The free place nearest to (x, z): in the field, clear of the Fertobots, of the other animals and of the places you chose for them. */
+  room(a, x, z) {
+    const at = inside(x, z), far = (p, q) => Math.hypot(p.x - q.x, p.z - q.z), others = this.list.filter((b) => b !== a).flatMap((b) => [b, b.home].filter(Boolean).map((p) => [p, 0.8 * (a.sp.reach + b.sp.reach)]));
+    const free = (p) => this.spots.every((s) => far(s, p) >= a.sp.girth + 1.8) && others.every(([q, d]) => far(q, p) >= d); if (free(at)) return at;
+    for (let r = 0.3; r < FIELD.size; r += 0.3) for (let i = 0; i < 32; i++) { const t = (i / 16) * Math.PI, p = inside(at.x + Math.sin(t) * r, at.z + Math.cos(t) * r); if (free(p)) return p; }
+    return at;
   }
 
   get full() { return this.list.length >= HERD_MAX; }
   /** Bring in one animal: along the path to the gate, then into the crop there, clear of the others and of the Fertobots. */
   add(key) {
-    if (this.full) return null; const sp = SPECIES[key], r = this.rnd, n = this.list.length, g = edgeAt(this.gate), { round, into } = g, near = (s) => Math.hypot(s.x - g.x, s.z - g.z), spot = this.spots.reduce((p, q) => (near(q) < near(p) ? q : p)) /* the Fertobot it may meet first */, others = this.spots.filter((s) => s !== spot), clear = sp.trunk ? 5 : 3.4, beside = 1 + 1.7 * sp.girth /* room to pass the Fertobot */; let goal, best = -Infinity;
+    if (this.full) return null; const sp = SPECIES[key], r = this.rnd, same = this.list.filter((q) => q.key === key).map((q) => q.no), n = this.list.length, g = edgeAt(this.gate), { round, into } = g, near = (s) => Math.hypot(s.x - g.x, s.z - g.z), spot = this.spots.reduce((p, q) => (near(q) < near(p) ? q : p)) /* the Fertobot it may meet first */, others = this.spots.filter((s) => s !== spot), clear = sp.trunk ? 5 : 3.4, beside = 1 + 1.7 * sp.girth /* room to pass the Fertobot */; let goal, best = -Infinity;
     const inside = (p) => outside(p.x, p.z) < -1.499, along = (p) => (p.x - spot.x) * round.x + (p.z - spot.z) * round.z, deepness = (p) => (p.x - g.x) * into.x + (p.z - g.z) * into.z, keep = (t) => clamp(t, FIELD.x0 + 1.5, FIELD.x0 + FIELD.size - 1.5), atEdge = outside(spot.x, spot.z) > -2;
     for (let i = 0; i < 12 || (best < 0 && others.length && i < 60); i++) { // if another Fertobot is in the way everywhere, look further to the sides
       const deep = (sp.trunk ? 4.4 : 3.4) + r() * (1.2 + 0.4 * n), aside = (r() - 0.5) * (0.8 + 1.3 * n + Math.max(0, i - 11) * 0.25); let p = { x: g.x + into.x * deep + round.x * aside, z: g.z + into.z * deep + round.z * aside };
@@ -42,7 +66,7 @@ export class Herd {
     let from = Math.sign(along(start)) || 1; if ((from > 0 ? FIELD.size - g.u : g.u) - level * from < 5) from = -from;
     const way = { x: -round.x * from, z: -round.z * from }; let back = 7; const at = () => ({ x: start.x - way.x * back, z: start.z - way.z * back });
     while (back < 60 && this.list.some((q) => { const p = at(); return Math.hypot(q.x - p.x, q.z - p.z) < 2 * (sp.reach + q.sp.reach); })) back += 1; // queue behind one that is still on the path
-    const p = at(), a = new Animal(key, p.x, p.z, Math.atan2(way.x, way.z), r, this.spots); a.zone = goal; a.way = way; a.into = into; temper(a); this.list.push(a); return a;
+    const p = at(), a = new Animal(key, p.x, p.z, Math.atan2(way.x, way.z), r, this.spots); a.zone = goal; a.home = null; a.way = way; a.into = into; a.no = 1; while (same.includes(a.no)) a.no++; temper(a); this.list.push(a); return a;
   }
   sendAway() { for (const a of this.list) if (a.state !== 'flee') this.leave(a, 'leave'); }
   /** Off the field, for good: walking (`leave`) or running (`flee`), away from the Fertobot at `from`. */
@@ -53,7 +77,7 @@ export class Herd {
       const exit = { x: a.x + o.x * (off + 23) + g.round.x * aside, z: a.z + o.z * (off + 23) + g.round.z * aside }; // the other Fertobots should not be in the way either
       return { exit, cost: off + (d < 9 ? 5 * past : 0) + others.reduce((q, s) => q + 9 * Math.max(0, a.sp.girth + 1.4 - passes(a, exit, s)), 0) };
     }));
-    a.state = how; a.t = 0; a.plant = -1; a.lookFor = 0; a.gaze = null; a.from = { x: a.x, z: a.z }; a.exit = ways.reduce((p, q) => (q.cost < p.cost ? q : p)).exit;
+    a.state = how; a.t = 0; a.plant = -1; a.lookFor = 0; a.gaze = a.home = null; a.from = { x: a.x, z: a.z }; a.exit = ways.reduce((p, q) => (q.cost < p.cost ? q : p)).exit;
     if (how === 'flee' && d < 5) a.exit = { x: a.x + e.x * 45, z: a.z + e.z * 45 };
   }
   /** A mark in the soil: a hoofprint, or a pit dug by a snout. */
@@ -87,6 +111,7 @@ export class Herd {
       if (inField || foot.sink > 0.006) this.mark({ x: foot.x, z: foot.z, yaw: a.heading, r, depth: foot.sink, round: !!a.sp.trunk });
     });
     this.list = this.list.filter((a) => !((a.state === 'flee' || a.state === 'leave') && (Math.hypot(a.x - a.from.x, a.z - a.from.z) > 42 || Math.hypot(a.x - a.exit.x, a.z - a.exit.z) < 4 || a.t > 40)));
+    if (this.picked && (this.picked.state === 'flee' || !this.list.includes(this.picked))) this.picked = null;
   }
 
   /** One beep of the buzzer of one Fertobot: near animals run, further ones look up, and each alarm scares a little less. */
