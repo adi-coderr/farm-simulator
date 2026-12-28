@@ -36,16 +36,32 @@ Click the camera on a Fertobot, or **Camera** beside it, to see its live picture
 | What it is | The camera of the ESP32-CAM board | A Wi-Fi bullet camera, like the Dahua IPC-HFW1430DS1-SAW |
 | Picture | 640 × 480 as in the sketch, up to 1600 × 1200 | 2560 × 1440, or smaller |
 | Sees | 54° wide | 90° wide |
-| Sends | Single JPEG pictures, about 10 a second | H.264 video, 20 pictures a second, 4 Mbit/s |
-| At night | Nothing beyond about 1 m, even with its flash light | Black and white by infrared light, up to about 30 m |
+| Sends | Single JPEG pictures, about 10 a second (30 at 320 × 240, 2 at 1600 × 1200) | H.264 video, 20 pictures a second, up to 4 Mbit/s |
+| At night | Black pictures; with its flash light about 1 m | Black and white by infrared light, up to about 30 m |
 | Power | 1.3 W while the board is awake | 2.2 W all the time, 4.7 W with infrared |
 
-You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines and softens the corners, each pixel counts light and adds noise, exposure and colours need a moment to settle, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, wind shakes the post, and weak Wi-Fi slows the pictures down.
+You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines, each pixel counts light and adds noise, exposure and colours need a moment to settle, animals that move in the dark are blurred, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, insects fly through the infrared light on warm nights, wind shakes the post, and weak Wi-Fi slows the pictures down.
+
+Measured on real pictures and on pictures from the simulator:
+
+| | Real | Simulated |
+| --- | --- | --- |
+| OV2640, width of a sharp edge at 1600 × 1200 | 1.8–2.2 pixels | 1.9–2.0 pixels |
+| OV2640, red lost towards the corners | 18–35% | 27% |
+| IP camera, width of a sharp edge by day | 1.3–1.5 pixels | 1.4 pixels |
+| IP camera, the same at night | 1.4–2.1 pixels | 1.7–1.8 pixels |
+| IP camera, noise in dark places at night (of 255 levels) | 0.4–1.5 | 0.4–1.5 |
+| IP camera, whole picture every 2 seconds by day | 640 KB | 640–750 KB |
+| IP camera, data by day | 3.4 Mbit/s | 2.8–3.6 Mbit/s |
+| IP camera, data on a still night | 1.4 Mbit/s | 1.2 Mbit/s |
+
+The real pictures come from OV2640 modules ([Random Nerd Tutorials](https://randomnerdtutorials.com/esp32-cam-ov2640-camera-settings/), [raphaelbs](https://github.com/raphaelbs/esp32-cam-ai-thinker), [Arducam](https://www.arducam.com/blog/ov2640-vs-ov7670-detailed-comparisons-and-resources/)) and from Hikvision cameras with 4 and 5 MP ([frames](https://zenodo.org/records/15016853), [video](https://zenodo.org/records/6792640)), not from your own two cameras.
 
 Scroll or pinch to zoom in, drag to move. **Save a photo** saves the picture in its real size.
 
 What the camera means for the Fertobot:
 
+- The OV2640 may only double its gain, because Espressif's driver starts with that limit and the sketch does not change it. So its pictures turn dark at dusk instead of noisy. `set_gainceiling` in the sketch raises the limit.
 - The IP camera takes more than the battery holds for a whole night: a full battery is empty between 1 and 3 at night, and the Fertobot stays off until the sun has charged it again.
 - The AI gets every photo 640 pixels wide (`--imgsz` in `serve.py`). The IP camera sees more of the field, but animals are smaller in that photo.
 - While you watch the OV2640, the board stays awake, as with `CAMERA_ONLY_ON_MOTION 0` in the sketch. With the sketch's own setting, new pictures come only after the motion sensor feels something.
@@ -94,7 +110,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
 | Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
 | Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
-| Camera picture | Lens, coloured pixels, Malvar's colour filling, white balance, tone curve, noise reduction, JPEG or H.264 | `scene/footage.js` |
+| Camera picture | Lens, motion blur, coloured pixels, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, JPEG or H.264 | `scene/footage.js` |
 
 ## Simplifications
 
@@ -107,5 +123,5 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - Fog and wind are set separately, so you can choose pairs that rarely happen outdoors, such as dense fog in a gale.
 - The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
 - A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.
-- Dust, insects and spider webs on the lens are left out.
+- In the camera's picture, moving animals and a shaking camera cause blur, but moving leaves do not. How often insects fly past at night is an estimate. Dust and spider webs on the lens are left out.
 - Wind, rain, animals and falling stay in real time when the clock is sped up.

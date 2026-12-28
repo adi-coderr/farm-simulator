@@ -34,7 +34,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(38, 1, 0.06, 9000), eye = new THREE.PerspectiveCamera(42, 1, 0.03, 9000), orbit = new OrbitControls(camera, canvas); Object.assign(orbit, { enableDamping: true, minDistance: 0.8, maxDistance: 24, maxPolarAngle: 1.62 });
   const buttons = [...document.querySelectorAll('[data-view]')], views = new Views({ camera, eye, orbit, world, bots, onChange: (name) => buttons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === name)) });
   buttons.forEach((b) => b.addEventListener('click', () => views.set(b.dataset.view)));
-  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera') }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye });
+  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera') }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye, animals });
   let rect = [0, 0, 1, 1], box = { x: 0, y: 0, w: 1, h: 1 }; // where the camera's picture is on the stage: in screen pixels from the bottom, and in page pixels from the top
   const fit = () => { // the camera's picture goes between the heading and the buttons, and has its own size; otherwise the scene fills the stage
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = renderer.getPixelRatio(), on = Boolean(footage.bot); $('feed').hidden = !on; if (!on) { picture.size(w * dpr, h * dpr); return; }

@@ -45,15 +45,15 @@ export const GUARD = {
 export const CAMERAS = {
   ov2640: {
     name: 'OV2640', aspect: 4 / 3, lens: { f: 1.013, a: 0.2147, b: 0.0147, F: 2.4 },   // 66 degrees corner to corner, bends lines outward by 5 % (est.)
-    sizes: [{ w: 320, h: 240, fps: 25, kb: 15, join: 4 }, { w: 640, h: 480, fps: 25, kb: 50, join: 4 }, { w: 800, h: 600, fps: 25, kb: 75, join: 4 }, { w: 1600, h: 1200, fps: 8, kb: 230, join: 1 }], first: 1, // at the sketch's 20 MHz clock; kb: size of one JPEG of the field
-    sense: 8000, well: 12000, read: 38, shortest: 1 / 16800, gain: 8, aim: 0.23, // the driver's gain limit and brightness
+    sizes: [{ w: 320, h: 240, fps: 50, kb: 15, join: 4 }, { w: 640, h: 480, fps: 25, kb: 50, join: 4 }, { w: 800, h: 600, fps: 25, kb: 75, join: 4 }, { w: 1600, h: 1200, fps: 8, kb: 230, join: 1 }], first: 1, // at the sketch's 20 MHz clock; kb: size of one JPEG of the field
+    sense: 8000, well: 12000, read: 5, adc: 37.6, shortest: 1 / 16800, gain: 2, aim: 0.23, coarse: 0.0028, // noise of a pixel (est.) and of the converter behind it, in electrons; the gain limit (esp_camera.c) and brightness that the driver sets; differences that JPEG rounds away in the dark, as a share of full brightness
     watts: 1.3, always: false, bootS: 2.5,             // board, camera and Wi-Fi, about 260 mA at 5 V (est.)
-    lampCd: 15, lampW: 0.65, mbps: 6.5,    // flash light on the board: 0.13 A at 5 V, its brightness (est.); best Wi-Fi speed of an ESP32 (est.)
+    lampCd: 20, lampW: 0.65, mbps: 6.5,    // flash light on the board: 0.13 A at 5 V, its brightness (est.; a user measured 25,600 lux at 3 cm, which is 23 cd); best Wi-Fi speed of an ESP32 (est.)
   },
   ip4mp: {
     name: '4 MP IP camera', aspect: 16 / 9, lens: { f: 0.6361, a: 0.0997, b: -0.159, F: 2 }, // 2.8 mm: 90 degrees across, 50 tall, 107 corner to corner
     sizes: [{ w: 2560, h: 1440, fps: 20, kbps: 4096, join: 1 }, { w: 1920, h: 1080, fps: 20, kbps: 3072, join: 1.78 }, { w: 1280, h: 720, fps: 20, kbps: 2048, join: 4 }], first: 0,
-    sense: 12000, well: 8000, read: 2, shortest: 1e-5, slowest: 1 / 25, gain: 64, aim: 0.2,
+    sense: 12000, well: 8000, read: 2, shortest: 1e-5, slowest: 1 / 25, gain: 64, aim: 0.2, coarse: 0.0005,
     watts: 2.2, always: true,              // 2 W at 12 V, plus what is lost in making 12 V from the battery
     bootS: 35, infrared: 1, lampW: 2.5, nightLux: 2.5, dayLux: 6, holdS: 5, // seconds to start (est.); W/sr of 850 nm light, enough for the 30 m it promises (est.); when it changes to night vision and back (est.)
     mbps: 40,

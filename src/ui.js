@@ -162,7 +162,7 @@ export function readings(world, footage) {
   set('batteryNote', bot.loadW === 0 ? 'Empty, the Fertobot is off' : full && net >= 0 ? 'Full' : net >= 0 ? `Charging at ${net.toFixed(1)} W` : `Draining, ${hours > 48 ? `${Math.round(hours / 24)} days` : `${Math.round(hours)} hours`} left`);
 
   // An animal stands out until its contrast drops below about 5 percent
-  const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? 'Night vision is on' : see < 0.6 ? 'Dim light, noisy pictures' : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
+  const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? 'Night vision is on' : see < 0.6 ? `Dim light, ${camera.is.gain < 10 ? 'dark' : 'noisy'} pictures` : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
   const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', `${sight}, ${Math.round(camera.contrast(10, world.beta) * 100)}% of contrast left at 10\u00a0m`); set('guard', about); cameraNow(world, footage);
   set('water', `${soil.pond > 0.0004 ? `Water stands ${(standing(soil.pond).deep * 100).toFixed(1)} cm deep in the furrows` : 'No water stands in the furrows'}. ${(soil.total.runoff * 1000).toFixed(0)} mm of rain has run off.`);
   botsNow(world); animalsNow(world);

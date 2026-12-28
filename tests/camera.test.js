@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { near, seeded } from './helpers.js';
 import { CAMERAS, POWER } from '../src/config.js';
-import { Camera, angle, electrons, expose, radius, signalToNoise, wifi } from '../src/physics/cameras.js';
+import { Camera, angle, electrons, expose, insects, radius, reading, signalToNoise, wifi } from '../src/physics/cameras.js';
 import { inPicture } from '../src/physics/guard.js';
 import { World } from '../src/physics/world.js';
 
@@ -14,21 +14,25 @@ test('lenses: as wide as the data sheets say, and nothing lands twice in a pictu
   for (const { lens } of [ov, ip]) { let last = 0; for (let t = 0.01; t < 1.56; t += 0.01) { const r = radius(lens, t); assert.ok(r > last); last = r; if (t < 1.4) near(angle(lens, r), t, 1e-6); } }
 });
 test('sensors: 40 dB at best for the OV2640, 50 dB between its brightest and darkest', () => {
-  const dB = (x) => 20 * Math.log10(x); near(dB(signalToNoise(ov, ov.well)), 40, 1); near(dB(ov.well / ov.read), 50, 0.2);
+  const dB = (x) => 20 * Math.log10(x); near(dB(signalToNoise(ov, ov.well, 1, 1)), 40, 1); near(dB(ov.well / reading(ov, 1)), 50, 0.2); assert.ok(reading(ov, 2) < 0.55 * reading(ov, 1), 'the converter counts for less behind more gain'); near(reading(ip, 1), ip.read, 1e-9);
 });
 test('exposure: a short shutter in the sun, a long one with full gain at dusk, and the right brightness in between', () => {
   const day = expose(ov, grass(1e5), 0.04); assert.ok(day.t < 1 / 1000 && day.t > 1 / 5000, `1/${1 / day.t}`); assert.equal(day.gain, 1); const dusk = expose(ov, grass(5), 0.04); near(dusk.t, 0.04, 1e-9); assert.equal(dusk.gain, ov.gain);
-  for (const c of [ov, ip]) for (const lux of [300, 3000, 3e4, 1e5]) { const { t, gain } = expose(c, grass(lux), 0.04); near((electrons(c, grass(lux), t) * gain) / c.well, c.aim, 0.002); }
+  const level = (c, lux) => { const { t, gain } = expose(c, grass(lux), 0.04); return (electrons(c, grass(lux), t) * gain) / c.well; }; for (const lux of [800, 3000, 3e4, 1e5]) { near(level(ov, lux), ov.aim, 0.002); near(level(ip, lux), ip.aim, 0.002); }
+  near(level(ip, 5), ip.aim, 0.002); assert.ok(level(ov, 50) < 0.1 * ov.aim, 'the OV2640 may only double its gain, so a dim field stays dark');
 });
-test('light needed: the IP camera sees at the 0.03 lux it promises with a 1/3 s shutter, the OV2640 needs over fifty times more', () => {
+test('light needed: the IP camera sees at the 0.03 lux it promises with a 1/3 s shutter, the OV2640 needs about thirty times more', () => {
   const need = (c, t, s) => { for (let lux = 1e-3; ; lux *= 1.05) if (signalToNoise(c, electrons(c, grass(lux), t), (c.wide / 640) ** 2) > s) return lux; }; // both seen 640 pixels wide
-  assert.ok(need(ip, 1 / 3, 1) < 0.03); const more = need(ov, 0.04, 1) / need(ip, 0.04, 1); assert.ok(more > 50 && more < 80, `${more}`); near(signalToNoise(ov, 100, 4), 2 * signalToNoise(ov, 100), 1e-9); const a = new Camera(), b = new Camera('ip4mp');
-  assert.equal(a.seeing(0.3, 3), 0, 'full moon'); assert.equal(a.seeing(200, 3), 1); assert.ok(b.seeing(1, 3) > 0.9); assert.ok(b.seeing(0.001, 3) < 0.05, 'without infrared');
+  assert.ok(need(ip, 1 / 3, 1) < 0.03); const more = need(ov, 0.04, 1) / need(ip, 0.04, 1); assert.ok(more > 25 && more < 40, `${more}`); near(signalToNoise(ov, 100, 4), 2 * signalToNoise(ov, 100), 1e-9); const a = new Camera(), b = new Camera('ip4mp');
+  assert.equal(a.seeing(0.3, 3), 0, 'full moon'); assert.equal(a.seeing(200, 3), 1); assert.ok(a.seeing(20, 3) > 0.5 && a.seeing(20, 3) < 0.9, 'compression takes away what is nearly black'); assert.ok(b.seeing(1, 3) > 0.9); assert.ok(b.seeing(0.001, 3) < 0.05, 'without infrared');
 });
 test('night vision: comes on in the dark after a few seconds, goes off by day, and reaches about 30 m', () => {
   const c = new Camera('ip4mp'); c.step(4, 1); assert.equal(c.infrared, false, 'a passing cloud'); c.step(2, 1); assert.equal(c.infrared, true); for (let i = 0; i < 20; i++) c.step(1, 4); assert.equal(c.infrared, true, 'not to and fro at dawn'); for (let i = 0; i < 7; i++) c.step(1, 9); assert.equal(c.infrared, false);
   c.step(6, 0); assert.ok(c.seeing(0, 10) > 0.8); assert.ok(c.seeing(0, 30) > 0.3 && c.seeing(0, 30) < 0.85, `${c.seeing(0, 30)} at 30 m`); assert.equal(c.seeing(0, 300), 0); assert.ok(c.contrast(10, 1.6e-4) > 0.9); assert.ok(c.contrast(8, 0.065) < 0.2 && c.contrast(8, 0.065) < 0.4 * Math.exp(-0.065 * 8), 'fog throws its light back');
   c.night = 'off'; c.step(0.1, 0); assert.equal(c.infrared, false); c.night = 'on'; c.step(0.1, 9e4); assert.equal(c.infrared, true); const o = new Camera(); o.lamp = true; assert.ok(o.seeing(0, 1) > 0.3 && o.seeing(0, 4) === 0, 'the small flash light reaches about a metre');
+});
+test('insects: none in the cold, in wind or in rain, one every few seconds on a warm, still night', () => {
+  assert.equal(insects(6, 0, 0), 0); assert.equal(insects(28, 7, 0), 0); assert.equal(insects(28, 0, 5), 0); assert.ok(insects(28, 1, 0) > 1 / 8 && insects(28, 1, 0) < 1 / 2);
 });
 test('Wi-Fi: weaker further from the farmhouse, and enough for the pictures', () => {
   const near0 = wifi({ x: 0, z: 0 }, 6.5), far = wifi({ x: 31, z: 31 }, 6.5); assert.ok(near0.dbm < -60 && near0.dbm > -75); assert.ok(far.dbm < near0.dbm - 5); const fps = (s) => near0.mbps / (s.kb * 0.008);

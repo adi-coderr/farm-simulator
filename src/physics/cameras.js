@@ -16,8 +16,10 @@ for (const c of Object.values(CAMERAS)) { const y = 0.5 / c.aspect; c.across = 2
 
 /** Electrons a pixel collects in t seconds from a surface that shines with `nits` cd/m2. */
 export const electrons = (c, nits, t) => (nits * Math.PI * THROUGH * c.sense * t) / (4 * c.lens.F ** 2);
-/** Signal to noise of n pixels taken together, with e electrons in each: light itself arrives unevenly, and reading a pixel adds more. */
-export const signalToNoise = (c, e, n = 1) => (e * n) / Math.sqrt(n * (e + c.read ** 2));
+/** Noise of reading a pixel, in electrons. The converter sits behind the amplifier, so its share shrinks with gain. */
+export const reading = (c, gain = c.gain) => Math.hypot(c.read, (c.adc ?? 0) / gain);
+/** Signal to noise of n pixels taken together, with e electrons in each: light itself arrives unevenly, and reading a pixel adds more. Full gain unless you say otherwise. */
+export const signalToNoise = (c, e, n = 1, gain = c.gain) => (e * n) / Math.sqrt(n * (e + reading(c, gain) ** 2));
 /** Shutter time and gain for a picture of this mean brightness: the longest exposure first, then gain. */
 export function expose(c, nits, longest) { const rate = electrons(c, nits, 1) / c.well, t = clamp(c.aim / rate, c.shortest, longest); return { t, gain: clamp(c.aim / (rate * t), 1, c.gain) }; }
 
@@ -26,6 +28,9 @@ export function wifi(spot, best) {
   const d = Math.hypot(spot.x - HOUSE.x, spot.z - HOUSE.z), dbm = -24 - 27 * Math.log10(Math.max(d, 1)); // plants and the wall take a little more than open air
   return { d, dbm, mbps: best * clamp((dbm + 90) / 30, 0.05, 1) ** 1.5 };
 }
+
+/** Insects that fly past close to the lens in a second: more on a warm night, fewer in wind and rain (est.). */
+export const insects = (temp, wind, rain) => 0.25 * clamp((temp - 8) / 17, 0, 1) * clamp(1 - wind / 6, 0, 1) * clamp(1 - rain / 4, 0, 1);
 
 /** The camera fitted to one Fertobot. */
 export class Camera {
@@ -56,9 +61,9 @@ export class Camera {
     const left = Math.exp(-beta * d); if (!this.infrared) return left;
     const thing = (GREY * 2 * left * left) / Math.PI / Math.max(d, FOG_NEAR) ** 2, fog = beta * FOG_BACK * Math.max(0, 1 / FOG_NEAR - (left * left) / Math.max(d, FOG_NEAR)); return thing / (thing + fog); // skin and hair are twice as bright in infrared
   }
-  /** How well the AI can make out something d metres away in this light, from the noise in the photo it gets: 0 to 1. */
+  /** How well the AI can make out something d metres away in this light, from the noise in the photo it gets and what compression took away from it: 0 to 1. */
   seeing(lux, d, beta = 0) {
-    const { is } = this, e = electrons(is, (GREY * this.light(lux, d, beta)) / Math.PI, this.longest), s = signalToNoise(is, e, (is.wide / Math.min(GUARD.aiWidth, this.picture.w)) ** 2);
+    const { is } = this, n = (is.wide / Math.min(GUARD.aiWidth, this.picture.w)) ** 2, e = electrons(is, (GREY * this.light(lux, d, beta)) / Math.PI, this.longest), s = 1 / Math.hypot(1 / Math.max(signalToNoise(is, e, n), 1e-9), (is.coarse * is.well) / is.gain / Math.max(e, 1e-9));
     return clamp(Math.log(s / GUARD.noisy) / Math.log(GUARD.clean / GUARD.noisy), 0, 1) * (this.infrared ? GUARD.greySkill : 1);
   }
 }
