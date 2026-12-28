@@ -3,7 +3,7 @@
 // model's figure in W/m2.
 import * as THREE from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
-import { SKY_UV, U, UNIT } from './shading.js';
+import { LENS, SKY_UV, U, UNIT } from './shading.js';
 import { pass, target } from './render.js';
 import { CASCADES, SHADE } from './plants.js';
 import { SOLAR_CONSTANT, twilight } from '../physics/sun.js';
@@ -128,8 +128,8 @@ export class Sky {
     const look = (this.look = { tAir: v(this.air.texture), tCloudA: v(null), tCloudB: v(null), uMix: v(0), uLit: v(new THREE.Vector2(1, 1)), uGain: v(1), uTau: v(0), uGround: v(0), uNight: v(0), uSunDir: v((this.lamp = V())), uFogCol: v(V()) });
     this.map = pass(MAP, { ...look, uEven: v(0) }); this.horizon = target(256, 128, { wrapS: THREE.RepeatWrapping }); this.small = target(48, 32, { type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }); this.even = target(1024, 512, { wrapS: THREE.RepeatWrapping });
     this.even.texture.mapping = THREE.EquirectangularReflectionMapping; U.uHorizon.value = this.horizon.texture; this.gain = null; this.busy = false; this.sh = U.uSH.value.map(V);
-    this.disc = v(V()); const dome = (this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...look, uDisc: this.disc, uFrom: v((this.from = V())), uSize: v(new THREE.Vector2(this.W, this.H)) }, fragmentShader: DOME,
-      vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = ( projectionMatrix * mat4( mat3( viewMatrix ) ) * vec4( position, 1.0 ) ).xyww; }' }))); dome.frustumCulled = false; dome.renderOrder = 5; scene.add(dome);
+    this.disc = v(V()); const dome = (this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...look, uLens: U.uLens, uDisc: this.disc, uFrom: v((this.from = V())), uSize: v(new THREE.Vector2(this.W, this.H)) }, fragmentShader: DOME,
+      vertexShader: `varying vec3 vDir; ${LENS} void main(){ vDir = position; gl_Position = seen( mat4( mat3( viewMatrix ) ) * vec4( position, 1.0 ) ).xyww; }` }))); dome.frustumCulled = false; dome.renderOrder = 5; scene.add(dome);
 
     const sun = (this.light = new SunLight('#fff', 1)); sun.castShadow = true; sun.shadow.mapSize.set(fine ? 2048 : 1024, fine ? 2048 : 1024); sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.016; sun.shadow.radius = 1.4; sun.shadow.camera.far = 42; sun.shadow.camera.layers.set(SHADE); CASCADES[0] = sun.shadow.getCamera(0); CASCADES[1] = sun.shadow.getCamera(1); scene.add(sun);
     this.pmrem = new THREE.PMREMGenerator(renderer); this.env = null; this.envAt = -1e9; this.buffer = new Float32Array(48 * 32 * 4);
@@ -176,7 +176,8 @@ export class Sky {
     look.uLit.value.set(this.level / this.maps[0].level, this.level / this.maps[1].level); look.tCloudA.value = this.maps[0].texture; look.tCloudB.value = this.maps[1].texture; look.uMix.value = this.row / this.H;
 
     // All the light there is, sun, dusk, moon and stars. The eye adapts to it, but not completely: dull weather still looks duller.
-    const ghi = light.ghi + moon.light.ghi + STARS, dhi = light.dhi + moon.light.dhi + STARS, lift = Math.max(1, DIM / ghi), E = ghi * lift * UNIT, el = world.sun.elevation, shine = 1 - dhi / ghi; this.dark = 1 - step(el, -9, -2);
+    const ghi = light.ghi + moon.light.ghi + STARS, dhi = light.dhi + moon.light.dhi + STARS, lift = Math.max(1, DIM / ghi), E = ghi * lift * UNIT, el = world.sun.elevation, // `nits`: cd/m2 for each unit of light in the drawn scene; `grey`: how bright most things are in it
+      shine = 1 - dhi / ghi; this.nits = world.lux / E; this.grey = (0.2 * E) / Math.PI; this.dark = 1 - step(el, -9, -2);
     this.exposure = ((1.75 * Math.PI) / E) * Math.max(0.045 + 0.1 * shine * this.dark, Math.pow((ghi * UNIT) / 9, 0.17) * (1 - 0.65 * this.dark) * (1 - 0.25 * Math.exp(-(((el - 1.5) / 4) ** 2)))); U.uClip.value = 24 / this.exposure; this.shade = Math.min(1, 0.45 + (0.55 * dhi) / ghi);
 
     // Fog layer, brightness and what the ground throws back

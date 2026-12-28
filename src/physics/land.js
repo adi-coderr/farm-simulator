@@ -4,6 +4,8 @@ export const FIELD = { x0: -1.1, z0: -1.1, size: 34 }, ROW = 0.75, RIDGE = 0.12,
 const NEAR = FIELD.x0 - PATH_WIDTH - 1.25, FAR = FIELD.x0 + FIELD.size + PATH_WIDTH + 1.25;
 /** The neighbours' maize, west and east of the field: taller than the Fertobot, so it takes the wind. */
 export const MAIZE = [{ x0: NEAR - 20, x1: NEAR, z0: -4.6, z1: 40, h: 1.8 }, { x0: FAR, x1: FAR + 12, z0: -2, z1: 34, h: 1.8 }];
+/** The farmhouse beyond the northern field. The Wi-Fi router is in it. */
+export const HOUSE = { x: -15.5, z: -46 };
 export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const bump = (x, mid, half) => Math.exp(-(((x - mid) / half) ** 2));
 

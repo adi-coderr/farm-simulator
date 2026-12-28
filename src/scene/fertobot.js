@@ -6,9 +6,9 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { PRODUCT as P } from '../config.js';
 import { HINGE, PANEL_Y, PIPE_BASE, PIPE_FOOT, PIPE_HEAD, PIPE_TOP } from '../physics/post.js';
 import { casts } from './plants.js';
-import { lit } from './shading.js';
+import { U, lit } from './shading.js';
 
-const R = P.pipe.outerDiameter / 2, RC = P.collar.diameter / 2, NEAR = 8; // metres within which the finest shapes are drawn
+const R = P.pipe.outerDiameter / 2, RC = P.collar.diameter / 2, NOD = (7 * Math.PI) / 180, NEAR = 8; // metres within which the finest shapes are drawn
 // The pipe is a cantilever: a load at the top bends it as (3x^2 - x^3) / 2, and it stays straight above that
 const BEND = `uniform vec2 uBend; vec2 bentBy( float y ) { float k = clamp( ( y - ${PIPE_FOOT.toFixed(4)} ) / ${P.pipe.length.toFixed(4)}, 0.0, 1.0 ); return uBend * ( 3.0 * k * k - k * k * k ) * 0.5; }`;
 // Rain: beads and runs of water on smooth surfaces. Soil splashed up near the ground.
@@ -48,11 +48,12 @@ function lettering(h, draw) {
 const FONT = '"Archivo Variable", Arial, sans-serif', NAME = 3584, NUMBER = 512, PX = 0.62 / 4096, PRINT = PIPE_FOOT + 0.45 + 0.31; // pixels, metres per pixel, top of the lettering
 const nameY = PRINT - (NAME / 2) * PX, numberY = PRINT - (NAME + NUMBER / 2) * PX, pipeY = (PIPE_FOOT + PIPE_HEAD) / 2;
 /** Parts fixed to the pipe at one height; they shift and tilt with it when it bends. */
-const MOUNTS = { top: PIPE_HEAD, cam: PIPE_HEAD - 0.05, arm: PIPE_BASE + P.arm.height, foot: PIPE_FOOT + 0.12 };
+const MOUNTS = { top: PIPE_HEAD, cam: PIPE_HEAD - 0.05, ov2640: PIPE_HEAD - 0.05, ip4mp: PIPE_HEAD - 0.07, arm: PIPE_BASE + P.arm.height, foot: PIPE_FOOT + 0.12 };
 /** The parts that move: `root` holds the mounts, and the panel (`head`) tilts on the top one. */
 function frame() {
   const root = new THREE.Group(), on = { root }; for (const [k, y] of Object.entries(MOUNTS)) { on[k] = new THREE.Group(); on[k].position.y = y; root.add(on[k]); }
-  on.head = new THREE.Group(); on.head.position.y = PANEL_Y - PIPE_HEAD; on.top.add(on.head); return on;
+  on.head = new THREE.Group(); on.head.position.y = PANEL_Y - PIPE_HEAD; on.top.add(on.head);
+  on.aimed = new THREE.Group(); on.aimed.position.z = R + 0.034; on.aimed.rotation.x = NOD; on.ip4mp.add(on.aimed); return on; // the bullet camera turns on its bracket
 }
 
 /**
@@ -61,7 +62,7 @@ function frame() {
  * is one that each Fertobot has of its own.
  */
 function shapes(q) {
-  const on = frame(), { root, top, cam, arm, foot: by, head } = on, own = [], fine = q === 1, n = (k) => Math.max(6, Math.round(k * q));
+  const on = frame(), { root, top, cam, ov2640: ov, ip4mp: ip, aimed, arm, foot: by, head } = on, own = [], fine = q === 1, n = (k) => Math.max(6, Math.round(k * q));
   const add = (geo, m, x = 0, y = 0, z = 0, parent = root) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
   const cyl = (r, h, seg = 48) => new THREE.CylinderGeometry(r, r, h, n(seg)), box = (x, y, z, r = 0.003) => (fine ? new RoundedBoxGeometry(x, y, z, 3, Math.min(r, x / 2.1, y / 2.1, z / 2.1)) : new THREE.BoxGeometry(x, y, z));
   const ring = (r, h, e = 0.003) => new THREE.LatheGeometry([[0, -h / 2], [r - e, -h / 2], [r, -h / 2 + e], [r, h / 2 - e], [r - e, h / 2], [0, h / 2]].map(([x, y]) => new THREE.Vector2(x, y)), n(64)); // collar with a softened edge
@@ -80,11 +81,21 @@ function shapes(q) {
   for (const [material, y, px, rows] of [['name', nameY, NAME, 22], ['number', numberY, NUMBER, 4]]) own.push({ on: 'root', material, y, flat: true, geometry: new THREE.CylinderGeometry(R + (fine ? 0.0006 : 0.002), R + (fine ? 0.0006 : 0.002), px * PX, n(32), Math.max(2, Math.round(rows * q)), true, -arc / 2, arc) });
   add(ring(RC, P.collar.topHeight), mats.navy, 0, P.collar.topHeight / 2, 0, top); for (const a of [0.8, 2.4, 3.9, 5.5]) { const b = new THREE.Group(); b.rotation.y = a; top.add(b); bolt(0, 0.025, RC + 0.0015, 'z', b, 0.0045); }
 
-  // Camera: white housing with a black lens, status light under it
-  add(box(0.06, 0.056, 0.075, 0.007), mats.white, 0, 0, R + 0.02, cam);
-  add(new THREE.LatheGeometry([[0.0195, 0], [0.0265, 0], [0.0275, 0.002], [0.0275, 0.036], [0.0255, 0.039], [0.0215, 0.039], [0.0195, 0.031], [0.0195, 0]].map(([x, y]) => new THREE.Vector2(x, y)), n(64)), mats.black, 0, 0, R + 0.054, cam).rotation.x = Math.PI / 2;
-  const eye = add(new THREE.SphereGeometry(0.0225, n(40), n(20), 0, Math.PI * 2, 0, 1.05), mats.glass, 0, 0, R + 0.0655, cam); eye.rotation.x = Math.PI / 2; for (const x of [-1, 1]) bolt(x * 0.0235, 0.021, R + 0.0575, 'z', cam, 0.0028);
+  // OV2640: white housing with a black lens, status light under it
+  add(box(0.06, 0.056, 0.075, 0.007), mats.white, 0, 0, R + 0.02, ov);
+  add(new THREE.LatheGeometry([[0.0195, 0], [0.0265, 0], [0.0275, 0.002], [0.0275, 0.036], [0.0255, 0.039], [0.0215, 0.039], [0.0195, 0.031], [0.0195, 0]].map(([x, y]) => new THREE.Vector2(x, y)), n(64)), mats.black, 0, 0, R + 0.054, ov).rotation.x = Math.PI / 2;
+  const eye = add(new THREE.SphereGeometry(0.0225, n(40), n(20), 0, Math.PI * 2, 0, 1.05), mats.glass, 0, 0, R + 0.0655, ov); eye.rotation.x = Math.PI / 2; for (const x of [-1, 1]) bolt(x * 0.0235, 0.021, R + 0.0575, 'z', ov, 0.0028);
+  own.push({ on: 'ov2640', material: 'flash', flat: true, geometry: new THREE.CircleGeometry(0.0032, n(20)).translate(0.0235, -0.0205, R + 0.0579) });
   add(cyl(0.012, 0.01, 32), mats.black, 0, -0.06, R + 0.002, cam).rotation.x = Math.PI / 2; own.push({ on: 'cam', material: 'led', geometry: new THREE.SphereGeometry(0.0085, n(24), n(16)).translate(0, -0.06, R + 0.007) });
+
+  // 4 MP IP camera: a white bullet on a short bracket, black glass in front with the lens in the middle and one infrared light under it, a sun shield, and an antenna
+  const turned = (pts, seg, ...arc) => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), n(seg), ...arc).rotateX(Math.PI / 2), long = 0.142;
+  add(turned([[0, 0], [0.029, 0], [0.03, 0.002], [0.03, 0.01], [0.026, 0.013], [0.012, 0.014], [0.0105, 0.02], [0.0105, 0.032]], 40), mats.white, 0, 0, R - 0.002, ip); add(new THREE.SphereGeometry(0.0145, n(28), n(18)), mats.white, 0, 0, R + 0.034, ip);
+  add(turned([[0, 0.006], [0.018, 0.006], [0.027, 0.012], [0.0315, 0.024], [0.0325, 0.04], [0.0325, long], [0.0315, long + 0.002], [0.0292, long + 0.002], [0.0288, long - 0.002]], 56), mats.white, 0, 0, 0, aimed); add(turned([[0, long - 0.0015], [0.0288, long - 0.0015], [0.029, long - 0.003]], 48), mats.glass, 0, 0, 0, aimed);
+  add(turned([[0.0062, long - 0.0012], [0.0062, long], [0.0118, long + 0.0002], [0.0122, long - 0.0012]], 36), mats.black, 0, 0, 0, aimed); add(new THREE.SphereGeometry(0.0085, n(24), n(12), 0, Math.PI * 2, 0, 0.85), mats.glass, 0, 0, long - 0.0062, aimed).rotation.x = Math.PI / 2;
+  add(turned([[0.0342, 0.03], [0.0355, 0.03], [0.0355, long + 0.016], [0.0342, long + 0.016], [0.0342, 0.03]], 40, -1.45, 2.9), mats.white, 0, 0, 0, aimed).rotation.z = Math.PI; add(cyl(0.0042, 0.1, 16), mats.black, -0.0385, -0.052, 0.036, aimed); add(cyl(0.0062, 0.016, 16), mats.black, -0.0385, -0.006, 0.036, aimed);
+  own.push({ on: 'aimed', material: 'infrared', flat: true, geometry: new THREE.CircleGeometry(0.0042, n(20)).translate(0, -0.0185, long - 0.0008) });
+  tube([[0, 0.004, R + 0.05], [0, -0.024, R + 0.034], [0, -0.05, R + 0.012], [0, -0.066, R - 0.004]], 0.0032, mats.rubber, ip);
 
   // Side arm on the product's own left (the viewer's right from the front): coupling, elbow, capped riser
   const reach = P.arm.reach; add(ring(0.029, 0.06), mats.grey, R + 0.018, 0, 0, arm).rotation.z = Math.PI / 2; add(ring(0.031, 0.018, 0.002), mats.brass, R + 0.052, 0, 0, arm).rotation.z = Math.PI / 2;
@@ -115,13 +126,16 @@ class Model {
   constructor(number) {
     made ??= { levels: [shapes(1), shapes(0.3)], name: lettering(NAME, (g) => { g.font = `700 350px ${FONT}`; [...'FERTOBOT'].forEach((l, i) => g.fillText(l, 256, 260 + i * 424)); }) };
     const bend = (this.bend = { value: new THREE.Vector2() }), on = (this.on = frame()), ink = (map, y) => mat('#ffffff', 0.4, 0, { map, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, bends: y, bend, type: THREE.MeshStandardMaterial });
-    this.own = { pipe: mat('#e9e7df', 0.34, 0, { clearcoat: 0.35, clearcoatRoughness: 0.25, bends: pipeY, bend, dirt: pipeY }), name: ink(made.name, nameY), number: ink(lettering(NUMBER, (g) => { g.font = `600 148px ${FONT}`; g.fillText(String(number).padStart(2, '0'), 256, 3760 - NAME); }), numberY), led: lit(new THREE.MeshStandardMaterial({ color: '#0b3d22', emissive: '#0fd468', emissiveIntensity: 1, roughness: 0.25 }), { key: 'led' }) };
-    this.lens = new THREE.Object3D(); this.lens.position.set(0, 0, R + 0.108); on.cam.add(this.lens); this.head = on.head; this.legs = []; this.level = -1;
+    this.own = { pipe: mat('#e9e7df', 0.34, 0, { clearcoat: 0.35, clearcoatRoughness: 0.25, bends: pipeY, bend, dirt: pipeY }), name: ink(made.name, nameY), number: ink(lettering(NUMBER, (g) => { g.font = `600 148px ${FONT}`; g.fillText(String(number).padStart(2, '0'), 256, 3760 - NAME); }), numberY), led: lit(new THREE.MeshStandardMaterial({ color: '#0b3d22', emissive: '#0fd468', emissiveIntensity: 1, roughness: 0.25 }), { key: 'led' }), flash: lit(new THREE.MeshStandardMaterial({ color: '#d8c46a', emissive: '#fff6e0', emissiveIntensity: 0, roughness: 0.3 }), { key: 'led' }), infrared: lit(new THREE.MeshStandardMaterial({ color: '#1a0c10', emissive: '#ff1408', emissiveIntensity: 0, roughness: 0.2 }), { key: 'led' }) };
+    this.lenses = { ov2640: new THREE.Object3D(), ip4mp: new THREE.Object3D() }; this.lenses.ov2640.position.set(0, 0, R + 0.108); on.ov2640.add(this.lenses.ov2640); this.lenses.ip4mp.position.z = 0.146; on.aimed.add(this.lenses.ip4mp); this.kind = ''; this.head = on.head; this.legs = []; this.level = -1;
     this.levels = made.levels.map((list) => list.map((s) => { const m = new THREE.Mesh(s.geometry, this.own[s.material] ?? s.material); m.position.y = s.y ?? 0; m.receiveShadow = true; m.visible = false; if (!s.flat) casts(m); if (s.legs) this.legs.push(m); on[s.on].add(m); return m; }));
     // lean (about the pivot below ground) > heading > product
     this.lean = new THREE.Group(); this.heading = new THREE.Group(); this.heading.add(on.root); this.lean.add(this.heading);
   }
-  pose({ post, spot }) {
+  /** Where the fitted camera looks from. */
+  get lens() { return this.lenses[this.kind]; }
+  pose({ post, spot, camera }) {
+    if (camera.kind !== this.kind) { this.kind = camera.kind; for (const k in this.lenses) this.on[k].visible = k === this.kind; }
     const a = post.lean, pivot = post.depth / 2, h = P.stand.height; this.lean.position.set(spot.x, -pivot, spot.z); this.heading.position.y = pivot; this.heading.rotation.y = spot.yaw; this.lean.quaternion.setFromAxisAngle(a > 1e-9 ? axis.set(post.phi.x / a, 0, post.phi.z / a) : axis.set(1, 0, 0), a);
     for (const l of this.legs) { l.scale.y = h + post.depth; l.position.y = (h - post.depth) / 2; } this.head.rotation.x = (post.tiltDeg * Math.PI) / 180;
     // The physics bends the pipe about world x and z; here it bends in the product's own axes
@@ -132,7 +146,7 @@ class Model {
   detail(d) { const level = d < NEAR + (this.level === 0 ? 1 : 0) ? 0 : 1; if (level === this.level) return; this.level = level; this.levels.forEach((l, i) => { for (const m of l) m.visible = i === level; }); }
   dispose() { this.lean.removeFromParent(); this.own.number.map.dispose(); for (const m of Object.values(this.own)) m.dispose(); }
 }
-const axis = new THREE.Vector3();
+const axis = new THREE.Vector3(), eyeAt = new THREE.Vector3(), eyeWay = new THREE.Vector3();
 
 /** All the Fertobots in the picture. */
 export class Bots {
@@ -143,10 +157,24 @@ export class Bots {
   match() { const n = this.world.bots.length; while (this.list.length > n) this.list.pop().dispose(); while (this.list.length < n) { const m = new Model(this.list.length + 1); this.list.push(m); this.scene.add(m.lean); } }
   /** Stand them as the physics says; each is lit by the sky, and its green light burns while it has power. */
   update(sky) {
-    const { bots } = this.world, env = sky.env?.texture; this.list.forEach((m, i) => { m.pose(bots[i]); m.own.led.emissiveIntensity = bots[i].loadW > 0 ? (0.9 + 2 * sky.dark) / sky.exposure : 0; });
+    const { bots } = this.world, env = sky.env?.texture; this.list.forEach((m, i) => { m.pose(bots[i]); m.own.led.emissiveIntensity = bots[i].loadW > 0 ? (0.9 + 2 * sky.dark) / sky.exposure : 0;
+      const { camera } = bots[i]; m.own.flash.emissiveIntensity = camera.running && camera.lamp ? 30 / sky.exposure : 0; m.own.infrared.emissiveIntensity = camera.running && camera.infrared ? (0.05 + 1.1 * sky.dark) / sky.exposure : 0; }); // 850 nm light glows dull red
     if (env) for (const m of [...Object.values(mats), ...this.list.flatMap((b) => [b.own.pipe, b.own.name, b.own.number])]) if (m.envMap !== env) { const first = !m.envMap; m.envMap = env; if (first) m.needsUpdate = true; }
+  }
+  /** The white flash light of the chosen one lights up what is in front of it. Your eyes adapt to it, so it is drawn weaker than it is. */
+  shine(camera, sky) {
+    const { camera: c } = this.world.bot, { lens } = this.chosen, k = c.running && c.lamp && !c.infrared ? 38 / sky.exposure : 0; U.uLamp.value.set(k, k, 0.92 * k, k > 0 ? 1 : 0); if (!k) return;
+    lens.getWorldPosition(U.uLampAt.value).applyMatrix4(camera.matrixWorldInverse); U.uLampWay.value.set(0, 0, 1).transformDirection(lens.matrixWorld).transformDirection(camera.matrixWorldInverse);
+  }
+  /** The one whose camera is at (x, y) on the screen, in pixels, or -1. `hit`: what is under that point. */
+  cameraAt(view, W, H, x, y, hit = null) {
+    let best = -1, least = 1e9; this.list.forEach((m, i) => {
+      m.lens.getWorldPosition(eyeAt); m.lens.getWorldDirection(eyeWay); const far = eyeAt.distanceTo(view.position), seen = eyeWay.dot(axis.subVectors(view.position, eyeAt)) > 0, size = ((0.05 / far) * H) / (2 * Math.tan((view.fov * Math.PI) / 360));
+      eyeAt.addScaledVector(eyeWay, m.kind === 'ip4mp' ? -0.07 : -0.05); const on = hit?.i === i && hit.point.distanceTo(eyeAt) < (m.kind === 'ip4mp' ? 0.11 : 0.075); eyeAt.project(view); if (eyeAt.z > 1) return; const off = Math.hypot((eyeAt.x * 0.5 + 0.5) * W - x, (0.5 - eyeAt.y * 0.5) * H - y);
+      if ((on || (seen && off < Math.max(size, 13) && (!hit || hit.i === i || hit.distance > far))) && off < least) { least = off; best = i; }
+    }); return best;
   }
   detail(camera) { const c = camera.matrixWorld.elements; this.list.forEach((m) => { const p = m.lean.position; m.detail(Math.hypot(c[12] - p.x, c[13] - 0.7, c[14] - p.z)); }); }
   /** Which one a ray meets first, and where; or nothing. */
-  hit(ray) { let first = null; this.list.forEach((m, i) => { const h = ray.intersectObject(m.lean, true)[0]; if (h && (!first || h.distance < first.distance)) first = { i, point: h.point, distance: h.distance }; }); return first; }
+  hit(ray) { let first = null; this.list.forEach((m, i) => { const h = ray.intersectObject(m.lean, true).find((q) => { for (let g = q.object.parent; g; g = g.parent) if (!g.visible) return false; return true; }); if (h && (!first || h.distance < first.distance)) first = { i, point: h.point, distance: h.distance }; }); return first; }
 }

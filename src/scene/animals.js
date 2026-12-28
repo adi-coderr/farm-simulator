@@ -52,10 +52,10 @@ const INSIDE = 'centroid varying vec4 vColor;';
 function coat(model, tex, fur) {
   const { pattern, density, roughness, shells } = model.data, m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness }); if (fur) m.alphaToCoverage = true;
   return lit(m, {
-    key: `coat${pattern}${fur ? 'fur' : ''}`, uniforms: { uDensity: { value: density }, uLayers: { value: Math.max(1, shells) }, tHide: { value: tex.hide }, tHair: { value: tex.hair } },
+    key: `coat${pattern}${fur ? 'fur' : ''}`, uniforms: { uShine: { value: SPECIES[model.key].shine ? 6 : 0 }, uDensity: { value: density }, uLayers: { value: Math.max(1, shells) }, tHide: { value: tex.hide }, tHair: { value: tex.hair } },
     pars: 'attribute vec3 info, comb; varying vec3 vRest, vComb, vSkin; centroid varying vec3 vInfo; varying float vShell; uniform float uLayers;',
     vertex: [['color_pars_vertex', INSIDE, 'replace'], ['begin_vertex', `vRest = position; vInfo = info; vComb = comb; vSkin = normal; vShell = 0.0;${fur ? ' vShell = ( float( gl_InstanceID ) + 1.0 ) / uLayers; transformed += ( normal * vShell * ( 1.0 - 0.35 * vShell ) + comb * vShell * vShell * 0.85 ) * info.x * step( 0.0012, info.x );' : ''}`]],
-    fragPars: `${COAT_PARS} vec2 crease = vec2( 0.0 ); float shine = 1.0, tuft = 0.5;`,
+    fragPars: `${COAT_PARS} uniform float uShine; vec2 crease = vec2( 0.0 ); float shine = 1.0, tuft = 0.5;`,
     fragment: [
       ['color_pars_fragment', INSIDE, 'replace'],
       ['color_fragment', /* glsl */`{
@@ -74,6 +74,7 @@ function coat(model, tex, fur) {
         occlusion = vInfo.y * mix( 0.72, 1.0, smoothstep( 0.0, 0.25, vRest.y ) ); diffuseColor.rgb *= 1.0 - 0.42 * uRain * hairy;
       }`],
       ['roughnessmap_fragment', 'roughnessFactor = mix( mix( roughnessFactor, 0.12, vInfo.z ), 0.42, uRain * 0.7 * ( 1.0 - vInfo.z ) ); shine *= mix( 0.45, 1.0, max( vInfo.z, uRain ) );'],
+      ['opaque_fragment', 'if ( uLamp.w > 0.0 && vInfo.z > 0.9 ) { float far = length( vViewPosition ); outgoingLight += uLamp.rgb * uShine / ( far * far ) * smoothstep( 0.5, 0.9, dot( normal, vViewPosition / far ) ); } // eyes that see well at night throw light straight back', 'before'],
       ['lights_physical_fragment', 'material.specularColor *= shine; material.specularColorBlended *= shine; material.specularF90 *= shine;'],
       ['normal_fragment_maps', pattern === 2 ? 'normal = normalize( normal + vec3( - crease, 0.0 ) );' : /* glsl */`{ vec3 a = dFdx( - vViewPosition ), b = dFdy( - vViewPosition ), r = cross( b, normal ), q = cross( normal, a ); float k = dot( a, r ), h = tuft * 0.0034 * smoothstep( 0.0, 0.004, vInfo.x ); vec3 m = abs( k ) * normal - sign( k ) * ( dFdx( h ) * r + dFdy( h ) * q ); float l = dot( m, m ); if ( l > 1e-24 && l < 1e12 ) normal = m * inversesqrt( l ); }`]],
   });
@@ -221,13 +222,13 @@ export class Animals {
     }
     push.sort((p, q) => p.d - q.d); updatePushers(push.slice(0, 10)); this.#hold(camera);
   }
-  /** Edges of an animal in the picture of `cam`: left, bottom, right, top, from -1 to 1. Null when it is behind. */
-  outline(a, cam) {
+  /** Edges of an animal in the picture of `cam`: left, bottom, right, top, from -1 to 1. Null when it is outside. `where` is the camera's lens: it turns slopes into places in the picture. */
+  outline(a, cam, where) {
     const r = this.rigs.get(a), g = r?.legs && this.studio.models[a.key]?.rough; if (!g) return null;
-    const { position: p, skinIndex: s } = g.attributes, m = cam.projectionMatrix.elements, box = [9, 9, -9, -9], every = Math.max(1, Math.floor(p.count / 500));
+    const { position: p, skinIndex: s } = g.attributes, box = [9, 9, -9, -9], every = Math.max(1, Math.floor(p.count / 500));
     for (let i = 0; i < p.count; i += every) {
       v1.fromBufferAttribute(p, i).applyMatrix4(r.bones[s.getX(i)].matrixWorld).applyMatrix4(cam.matrixWorldInverse); const z = -v1.z; if (z < 0.2) continue;
-      const x = (v1.x * m[0]) / z, y = (v1.y * m[5]) / z; box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+      const [x, y] = where(v1.x / z, v1.y / z); box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
     }
     return box[0] < 1 && box[2] > -1 && box[1] < 1 && box[3] > -1 ? box : null;
   }

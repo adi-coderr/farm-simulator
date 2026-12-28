@@ -47,7 +47,7 @@ export class World {
     bots.length = spots.length = Math.min(n, bots.length);
     while (bots.length < n) {
       const at = standNext(spots), spot = this.#free(at.x, at.z), b = new Fertobot(spot, this.wind, this.rnd), like = this.bots[Math.min(this.chosen, bots.length - 1)];
-      b.post.depth = like.post.depth; b.post.tiltDeg = like.post.tiltDeg; b.guard.alarm = like.guard.alarm; spots.push(spot); bots.push(b);
+      b.post.depth = like.post.depth; b.post.tiltDeg = like.post.tiltDeg; b.guard.alarm = like.guard.alarm; b.camera.copy(like.camera); spots.push(spot); bots.push(b);
     }
     this.chosen = Math.min(this.chosen, n - 1); this.#moved();
   }

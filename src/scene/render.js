@@ -1,5 +1,6 @@
 // Turns the lit scene into a picture: high dynamic range, soft contact shading, lens glare, exposure and film curve.
 import * as THREE from 'three';
+import { U } from './shading.js';
 
 const VERT = 'out vec2 vUv; void main(){ vUv = vec2( ( gl_VertexID << 1 ) & 2, gl_VertexID & 2 ); gl_Position = vec4( vUv * 2.0 - 1.0, 0.0, 1.0 ); }';
 const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); tri.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
@@ -18,8 +19,12 @@ const DEPTH = /* glsl */`
   void main() { float z = texelFetch( tDepth, ivec2( gl_FragCoord.xy ) * 2, 0 ).r * 2.0 - 1.0; color = vec4( 2.0 * uNF.x * uNF.y / ( uNF.y + uNF.x - z * ( uNF.y - uNF.x ) ), 0.0, 0.0, 1.0 ); }`;
 /** How much of the sky each point can see past its neighbours. */
 const AO = /* glsl */`
-  uniform highp sampler2D tFar; uniform vec4 uProj; uniform vec2 uPx;
-  vec3 at( vec2 uv ) { float z = textureLod( tFar, uv, 0.0 ).r; return vec3( ( ( uv * 2.0 - 1.0 ) - uProj.zw ) / uProj.xy * z, - z ); }
+  uniform highp sampler2D tFar; uniform vec4 uProj, uLens; uniform vec2 uPx;
+  vec3 at( vec2 uv ) {
+    float z = textureLod( tFar, uv, 0.0 ).r; vec2 p = ( ( uv * 2.0 - 1.0 ) - uProj.zw ) / uProj.xy;
+    if ( uLens.x > 0.0 ) { float r = length( p ), t = r; for ( int i = 0; i < 2; i ++ ) { float q = t * t; t -= ( t * ( 1.0 + q * ( uLens.z + q * uLens.w ) ) - r ) / ( 1.0 + q * ( 3.0 * uLens.z + 5.0 * q * uLens.w ) ); } if ( r > 1e-4 ) p *= tan( t ) / r; } // back through the lens
+    return vec3( p * z, - z );
+  }
   void main() {
     vec3 p = at( vUv ); float d = - p.z; if ( d > 40.0 ) { color = vec4( 1.0, d, 0.0, 1.0 ); return; }
     vec3 r = at( vUv + vec2( uPx.x, 0.0 ) ) - p, l = p - at( vUv - vec2( uPx.x, 0.0 ) ), u = at( vUv + vec2( 0.0, uPx.y ) ) - p, b = p - at( vUv - vec2( 0.0, uPx.y ) );
@@ -66,14 +71,14 @@ const OUT = /* glsl */`
 export class Picture {
   constructor(renderer) {
     this.r = renderer; const v = (value) => ({ value });
-    this.depth = pass(DEPTH, { tDepth: v(null), uNF: v(new THREE.Vector2()) }); this.ao = pass(AO, { tFar: v(null), uProj: v(new THREE.Vector4()), uPx: v(new THREE.Vector2()) });
+    this.depth = pass(DEPTH, { tDepth: v(null), uNF: v(new THREE.Vector2()) }); this.ao = pass(AO, { tFar: v(null), uProj: v(new THREE.Vector4()), uLens: U.uLens, uPx: v(new THREE.Vector2()) });
     this.blur = pass(BLUR, { tAO: v(null), uStep: v(new THREE.Vector2()) }); this.down = pass(DOWN, { tIn: v(null), uPx: v(new THREE.Vector2()), uTop: v(1e4) });
     this.up = pass(UP, { tIn: v(null), uPx: v(new THREE.Vector2()) }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor });
     this.out = pass(OUT, { tScene: v(null), tAO: v(null), tGlare: v(null), uExposure: v(1), uAO: v(1), uBeta: v(0), uGlare: v(0.035), uSharp: v(0.5), uDark: v(0), uPx: v(new THREE.Vector2()) });
     this.scale = devicePixelRatio > 1.5 ? 0.8 : 1; this.slow = 0; this.quick = 0; this.w = this.h = 0;
   }
-  size(w, h) {
-    w = Math.max(2, Math.round(w * this.scale)); h = Math.max(2, Math.round(h * this.scale)); if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.#free();
+  size(w, h, scale = this.scale) {
+    w = Math.max(2, Math.round(w * scale)); h = Math.max(2, Math.round(h * scale)); if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.#free();
     this.scene = target(w, h, { depthBuffer: true, samples: 4, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
     const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2); this.far = target(hw, hh, { format: THREE.RedFormat, type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }); this.a = target(hw, hh, { format: THREE.RGFormat }); this.b = target(hw, hh, { format: THREE.RGFormat });
     this.chain = []; for (let i = 0, x = Math.ceil(hw / 2), y = Math.ceil(hh / 2); i < 5 && Math.min(x, y) > 6; i++) { this.chain.push(target(x, y)); x = Math.ceil(x / 2); y = Math.ceil(y / 2); }
@@ -85,12 +90,16 @@ export class Picture {
     if (this.slow > 24 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.88); this.slow = 0; this.quick = -600; return true; }
     if (this.quick > 300 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.08); this.quick = -300; return true; }
   }
-  draw(scene, camera, { exposure, occlusion, beta, dark }) {
-    const { r, depth, ao, blur, down, up, out } = this, p = camera.projectionMatrix.elements; r.setRenderTarget(this.scene); r.render(scene, camera);
-    depth.uniforms.tDepth.value = this.scene.depthTexture; depth.uniforms.uNF.value.set(camera.near, camera.far); depth.draw(r, this.far); ao.uniforms.tFar.value = this.far.texture; ao.uniforms.uProj.value.set(p[0], p[5], -p[8], -p[9]); ao.uniforms.uPx.value.set(1 / this.far.width, 1 / this.far.height); ao.draw(r, this.a);
+  /** The scene as light, with its shading and glare. Anything brighter than `top` counts as `top` for the glare. */
+  light(scene, camera, top) {
+    const { r, depth, ao, blur, down, up } = this, p = camera.projectionMatrix.elements, lens = U.uLens.value; r.setRenderTarget(this.scene); r.render(scene, camera);
+    depth.uniforms.tDepth.value = this.scene.depthTexture; depth.uniforms.uNF.value.set(camera.near, camera.far); depth.draw(r, this.far); ao.uniforms.tFar.value = this.far.texture; if (lens.x) ao.uniforms.uProj.value.set(lens.x, lens.y, 0, 0); else ao.uniforms.uProj.value.set(p[0], p[5], -p[8], -p[9]); ao.uniforms.uPx.value.set(1 / this.far.width, 1 / this.far.height); ao.draw(r, this.a);
     for (const [from, to, x, y] of [[this.a, this.b, 1 / this.a.width, 0], [this.b, this.a, 0, 1 / this.a.height]]) { blur.uniforms.tAO.value = from.texture; blur.uniforms.uStep.value.set(x, y); blur.draw(r, to); }
-    let from = this.scene; down.uniforms.uTop.value = 60 / exposure; for (const t of this.chain) { down.uniforms.tIn.value = from.texture; const k = from === this.scene ? 2 : 1; down.uniforms.uPx.value.set(k / from.width, k / from.height); down.draw(r, t); from = t; }
+    let from = this.scene; down.uniforms.uTop.value = top; for (const t of this.chain) { down.uniforms.tIn.value = from.texture; const k = from === this.scene ? 2 : 1; down.uniforms.uPx.value.set(k / from.width, k / from.height); down.draw(r, t); from = t; }
     r.autoClear = false; for (let i = this.chain.length - 1; i > 0; i--) { const s = this.chain[i]; up.uniforms.tIn.value = s.texture; up.uniforms.uPx.value.set(1 / s.width, 1 / s.height); up.draw(r, this.chain[i - 1]); } r.autoClear = true;
-    const u = out.uniforms; u.tScene.value = this.scene.texture; u.tAO.value = this.a.texture; u.tGlare.value = this.chain[0].texture; u.uPx.value.set(1 / this.w, 1 / this.h); u.uExposure.value = exposure; u.uAO.value = occlusion; u.uBeta.value = beta; u.uDark.value = dark; out.draw(r, null);
+  }
+  /** The whole picture as your eyes would see it, on the screen. */
+  draw(scene, camera, { exposure, occlusion, beta, dark }) {
+    this.light(scene, camera, 60 / exposure); const { r, out } = this, u = out.uniforms; u.tScene.value = this.scene.texture; u.tAO.value = this.a.texture; u.tGlare.value = this.chain[0].texture; u.uPx.value.set(1 / this.w, 1 / this.h); u.uExposure.value = exposure; u.uAO.value = occlusion; u.uBeta.value = beta; u.uDark.value = dark; out.draw(r, null);
   }
 }

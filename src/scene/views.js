@@ -1,6 +1,5 @@
 // Where you look from: fixed views, one that walks along with an animal, and the camera of the Fertobot you have chosen.
 import * as THREE from 'three';
-import { CAMERA_FOV } from '../physics/guard.js';
 import { FIELD, MAIZE, outside } from '../physics/land.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, smooth = (t) => t * t * (3 - 2 * t), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
@@ -15,9 +14,9 @@ export class Views {
   }
 
   size(w, h) {
-    const before = this.aspect; this.aspect = w / h; this.camera.aspect = this.eye.aspect = this.aspect; // the whole 4:3 photo stays in the picture
+    const before = this.aspect; this.aspect = w / h; this.camera.aspect = this.aspect;
     this.across = 2 * Math.atan(Math.tan((this.camera.fov / 2) * DEG) * this.aspect);
-    this.eye.fov = Math.max(CAMERA_FOV.tall, 2 * Math.atan(Math.tan(CAMERA_FOV.across / 2) / this.aspect)) / DEG; this.camera.updateProjectionMatrix(); this.eye.updateProjectionMatrix();
+    this.camera.updateProjectionMatrix();
     if (this.auto && !this.flight && this.name && this.name !== 'eye') { if (this.name !== 'animals') { this.#fixed(this.name); this.#jump(); } else if (Math.abs(this.aspect / before - 1) > 0.1) this.#plan(this.animal); }
   }
 

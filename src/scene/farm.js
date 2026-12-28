@@ -2,7 +2,7 @@
 // trees, a farmhouse, drip pipes, water in the furrows and hoofprints. Heights come from physics/land.js.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FIELD, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth, standing } from '../physics/land.js';
+import { FIELD, HOUSE, MAIZE, PATH_WIDTH, RIDGE, ROW, groundHeight, outside, smooth, standing } from '../physics/land.js';
 import { U, lit, plantShape } from './shading.js';
 import { Planting, casts, cropPlant, grassTuft, leafMaterial, maizePlant, palm, random, tree, haystack } from './plants.js';
 
@@ -173,12 +173,12 @@ export class Farm {
     roof(10, 3.5, 4.15, 0, 0.5, 0); roof(10, 3.5, 4.15, 0, 0.5, Math.PI); roof(10, 2.1, 2.62, 2.45, 0.24, 0);
     for (const x of [-4.5, 4.5]) { const t = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 2.7, -2.5, 0, 2.7, 2.5, 0, 4.1, 0], 3)), wall.clone()); lit(t.material, { key: 'plain' }); t.material.side = THREE.DoubleSide; t.geometry.computeVertexNormals(); t.position.x = x; g.add(t); }
     const hay = new THREE.Mesh(haystack(7), std('#d2a95c', 0.95, { vertexColors: true, side: THREE.DoubleSide })); hay.receiveShadow = true; hay.position.set(8, 0, 1.5); casts(hay); g.add(hay);
-    g.position.set(-15.5, height(-15.5, -46, this.spots), -46); g.rotation.y = 0.42; this.group.add(g);
+    g.position.set(HOUSE.x, height(HOUSE.x, HOUSE.z, this.spots), HOUSE.z); g.rotation.y = 0.42; this.group.add(g);
   }
 
   #water() {
     // One level sheet: it shows only where the furrows dip below it
-    const s = FIELD.size - 0.5, g = new THREE.PlaneGeometry(s, s).rotateX(-Math.PI / 2).translate(FIELD.x0 + FIELD.size / 2, 0, FIELD.z0 + FIELD.size / 2); this.level = { value: -1 };
+    const s = FIELD.size - 0.5, g = new THREE.PlaneGeometry(s, s, 48, 48).rotateX(-Math.PI / 2).translate(FIELD.x0 + FIELD.size / 2, 0, FIELD.z0 + FIELD.size / 2); this.level = { value: -1 };
     this.waterMaterial = lit(new THREE.MeshPhysicalMaterial({ color: '#6b4a33', roughness: 0.04, transparent: true, depthWrite: false }), { key: 'water', pars: 'varying vec3 vWorld; uniform float uLevel;', move: [['begin_vertex', 'transformed.y += uLevel; vWorld = transformed;']], uniforms: { uLevel: this.level, tSoil: { value: this.tex.soil }, uPool: this.pool }, fragPars: LAND + ' uniform float uLevel;', fragment: [
       ['color_fragment', `float bed = ( 0.15 - 0.5 * cos( vWorld.x * ${(Math.PI * 2 / ROW).toFixed(5)} ) ) * ${RIDGE}, deep = uLevel - bed; if ( deep <= 0.0 ) discard; diffuseColor.a = 0.25 + 0.6 * smoothstep( 0.0, 0.03, deep ); diffuseColor.a *= smoothstep( 0.0, 0.004, deep );`],
       ['normal_fragment_maps', 'vec2 wave = ripples( vWorld.xz, uRain ) * 0.4; wave += 0.012 * vec2( sin( vWorld.z * 60.0 + uTime * 5.0 + vWorld.x * 13.0 ), cos( vWorld.x * 47.0 - uTime * 4.0 ) ); normal = normalize( ( viewMatrix * vec4( wave.x, 1.0, wave.y, 0.0 ) ).xyz );']] });

@@ -1,5 +1,6 @@
 // Shared by every material: light from the computed sky, Beer-Lambert air, wind, wetness and plants that bend.
 import * as THREE from 'three';
+import { WIDEST } from '../physics/cameras.js';
 import { MAIZE } from '../physics/land.js';
 
 export const UNIT = 0.01; // scene light units per W/m2
@@ -13,6 +14,8 @@ export const U = {
   uTime: { value: 0 }, uGust: { value: gustTex }, uDir: { value: new THREE.Vector2(0, 1) }, uHome: { value: new THREE.Vector2() }, uSun: { value: new THREE.Vector3(0, 1, 0) },
   uSH: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) }, uHorizon: { value: null }, uBeta: { value: 0 }, uClip: { value: 100 },
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
+  uLens: { value: new THREE.Vector4() }, // while a camera's picture is drawn: focal length in half pictures across and up, and how the lens bends lines. x = 0: your own eyes
+  uLamp: { value: new THREE.Vector4() }, uLampAt: { value: new THREE.Vector3() }, uLampWay: { value: new THREE.Vector3(0, 0, -1) }, uGrey: { value: 0 }, // a lamp on a camera: strength and beam, place and direction as the viewer sees them; share of infrared in the picture
 };
 
 /** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. */
@@ -25,12 +28,21 @@ export function updateWind(wind, time) {
 /** Things that press plants aside: [{x, z, r, k}], nearest first. */
 export function updatePushers(list) { U.uPushN.value = Math.min(PUSHERS, list.length); U.uPush.value.forEach((v, i) => { const p = list[i]; p ? v.set(p.x, p.z, p.r, p.k) : v.set(0, 0, 0, 0); }); }
 
+/** Where a point in front of a camera lands in its picture: a real lens bends straight lines. The same as radius() in physics/cameras.js. */
+export const LENS = /* glsl */`
+  uniform vec4 uLens;
+  vec4 seen( vec4 p ) {
+    vec4 c = projectionMatrix * p; if ( uLens.x == 0.0 ) return c;
+    float u = p.z < 0.0 ? min( length( p.xy ) / - p.z, ${Math.tan(WIDEST).toFixed(6)} ) : ${Math.tan(WIDEST).toFixed(6)}, t = atan( u ), q = t * t;
+    c.xy = p.xy * uLens.xy * ( u > 1e-3 ? t * ( 1.0 + q * ( uLens.z + q * uLens.w ) ) / u : 1.0 ); return c;
+  }`;
+
 /** Sky direction to map position: finer near the horizon. */
 export const SKY_UV = /* glsl */`
   vec2 skyUV( vec3 d ) { float e = asin( clamp( d.y, -1.0, 1.0 ) ) / 1.5707963; return vec2( atan( d.z, d.x ) / 6.2831853 + 0.5, 0.5 + 0.5 * sign( e ) * sqrt( abs( e ) ) ); }`;
 
 const FRAG_PARS = /* glsl */`
-  uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime; uniform vec3 uSun; varying vec3 vRay;
+  uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime, uGrey; uniform vec3 uSun, uLampAt, uLampWay; uniform vec4 uLamp; varying vec3 vRay;
   ${SKY_UV}
   vec3 toWorld( vec3 v ) { return ( vec4( v, 0.0 ) * viewMatrix ).xyz; }
   /** Light arriving on a surface facing n from the whole sky and the ground (second-order spherical harmonics). */
@@ -47,7 +59,12 @@ const AMBIENT = THREE.ShaderChunk.lights_fragment_begin
     #else
       vec3 radiance = skyIrradiance( toWorld( reflect( - geometryViewDir, radianceNormal ) ) ) * RECIPROCAL_PI * occlusion;
     #endif`)
-  .replace('SunLightShadow sunLightShadow;', '').replace('sunLightShadow = sunLightShadows[ i ];', '').replace('getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )', 'sunShade()');
+  .replace('SunLightShadow sunLightShadow;', '').replace('sunLightShadow = sunLightShadows[ i ];', '').replace('getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )', 'sunShade()') + /* glsl */`
+  if ( uLamp.w > 0.0 ) { // the lamp beside a camera's lens; what it does not reach is hidden from the camera too
+    vec3 to = uLampAt - geometryPosition; float far = max( length( to ), 0.02 ); IncidentLight lamp; lamp.visible = true; lamp.direction = to / far;
+    lamp.color = uLamp.rgb * pow( max( - dot( lamp.direction, uLampWay ), 0.0 ), uLamp.w ) / ( far * far ) * exp( - uBeta * far );
+    RE_Direct( lamp, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  }`;
 const MAPS = THREE.ShaderChunk.lights_fragment_maps.replace('irradiance += getIBLIrradiance( geometryNormal );', ''); // the sky already gives this
 if (!AMBIENT.includes('sunShade()') || !AMBIENT.includes('skyIrradiance( toWorld( geometryNormal ) )') || MAPS === THREE.ShaderChunk.lights_fragment_maps) console.warn('three.js lighting code changed: check scene/shading.js');
 
@@ -84,7 +101,7 @@ export function lit(material, { key = '', pars = '', move = [], vertex = [], fra
   material.fog = false; const all = { ...U, ...uniforms };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, all);
-    shader.vertexShader = edit(shader.vertexShader, [['common', `varying vec3 vRay; uniform vec3 uSun; ${WIND}\n${pars}`], ...move, ...vertex,
+    shader.vertexShader = edit(shader.vertexShader, [['common', `varying vec3 vRay; uniform vec3 uSun; ${LENS} ${WIND}\n${pars}`], ...move, ...vertex, ['project_vertex', 'gl_Position = seen( mvPosition );'],
 ['shadowmap_pars_vertex', SHADE_VERTEX_PARS, 'replace'], ['shadowmap_vertex', shadeVertex(leaf), 'replace'], ['fog_vertex', 'vRay = transpose( mat3( viewMatrix ) ) * mvPosition.xyz;']]);
     shader.fragmentShader = edit(shader.fragmentShader, [['common', `${FRAG_PARS}\n${fragPars}`], ['shadowmap_pars_fragment', SHADE, 'replace'], ['lights_fragment_begin', AMBIENT, 'replace'], ['lights_fragment_maps', MAPS, 'replace'],
       ...(leaf ? [['lights_physical_pars_fragment', /* glsl */`
@@ -94,7 +111,8 @@ export function lit(material, { key = '', pars = '', move = [], vertex = [], fra
         }
         #undef RE_Direct
         #define RE_Direct RE_Leaf`]] : []),
-      ...fragment, ['opaque_fragment', `gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( uClip ) );${air ? `
+      ...fragment, ['lights_physical_fragment', `if ( uGrey > 0.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${leaf ? '0.38 + 0.6 * dot( diffuseColor.rgb, vec3( 0.3, 0.5, 0.2 ) )' : '0.9 * pow( max( diffuseColor.r, 0.0 ), 0.65 )'} ), uGrey ); // in infrared leaves are pale, and dark things less dark`, 'before'],
+      ['opaque_fragment', `gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( uClip ) );${air ? `
         { float far = length( vRay ); vec3 d = vRay / far; d.y = max( d.y, 0.012 ); // what the air between here and the eye takes away, and adds
           gl_FragColor.rgb = mix( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb, gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);
   };

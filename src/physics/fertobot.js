@@ -1,5 +1,6 @@
 // One Fertobot: where it stands, its body, its panel and battery, and its electronics. Each one in the field has its own.
 import { POWER, PRODUCT, SITE } from '../config.js';
+import { Camera } from './cameras.js';
 import { Guard } from './guard.js';
 import { PANEL_Y, Post, SPREAD } from './post.js';
 import { planeOfArray } from './sun.js';
@@ -10,8 +11,8 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export class Fertobot {
   /** `spot`: where it stands and which way it looks. `wind`: the wind over the whole field. */
   constructor(spot, wind, rnd) {
-    this.spot = spot; this.wind = new LocalWind(wind, spot); this.post = new Post(spot); this.guard = new Guard(rnd);
-    this.battery = 0.6 * POWER.batteryWh; this.solarW = this.poa = this.loadW = this.chargeW = 0; this.cellTemp = 25; this.windNow = 0; this.crushed = false;
+    this.spot = spot; this.wind = new LocalWind(wind, spot); this.post = new Post(spot); this.guard = new Guard(rnd); this.camera = new Camera();
+    this.battery = 0.6 * POWER.batteryWh; this.solarW = this.poa = this.loadW = this.chargeW = 0; this.cellTemp = 25; this.windNow = 0; this.crushed = false; this.on = true;
   }
   /** Dug in again at another spot. */
   moveTo(spot) { Object.assign(this.spot, spot); this.post.reset(); this.guard.restart(); this.crushed = false; }
@@ -31,9 +32,11 @@ export class Fertobot {
       * (1 + POWER.tempCoefficient * (this.cellTemp - 25)) * POWER.wiringEfficiency);
 
     // Electronics and battery. Lithium cells take a limited current, and less as they fill up.
-    this.guard.step(dt, world, this);
-    const empty = this.battery <= 0 && this.solarW < POWER.cameraW;
-    this.loadW = empty ? 0 : (world.cameraOn || this.guard.awake ? POWER.cameraW : POWER.sleepW) + (this.guard.ringing ? POWER.buzzerW : 0);
+    // An IP camera runs day and night by itself; the OV2640 is part of the board and sleeps with it.
+    const { camera, guard } = this, { is } = camera, up = () => guard.awake || (!is.always && (world.cameraOn || camera.viewed)); if (this.battery <= 0) this.on = false; else if (this.battery > POWER.restart * POWER.batteryWh) this.on = true;
+    camera.step(Math.max(dt, sim), world.lux, this.on); guard.step(dt, world, this);
+    camera.running = this.on && (is.always || up());
+    this.loadW = !this.on ? 0 : (is.always ? camera.watts + (up() ? POWER.boardW : POWER.sleepW) : up() ? camera.watts : POWER.sleepW) + (guard.ringing ? POWER.buzzerW : 0);
     const room = clamp((1 - this.battery / POWER.batteryWh) / 0.1, 0, 1), most = POWER.maxChargeC * POWER.batteryWh * room;
     const spare = this.solarW - this.loadW;
     this.chargeW = spare > 0 ? Math.min(spare, most) * POWER.chargeEfficiency : spare;

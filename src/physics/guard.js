@@ -1,13 +1,10 @@
 // What the electronics do when something moves: the steps and timings of esp32_wifi_cam.ino, with a physical
 // model of what the motion sensor can feel and what the camera can see.
-import { GUARD as K, SITE } from '../config.js';
-import { PIPE_HEAD } from './post.js';
+import { CAMERAS, GUARD as K, SITE } from '../config.js';
+import './cameras.js'; // works out how wide each camera sees
 
 const bell = (r) => (r() + r() + r() - 1.5) * 2; // random, mean 0, standard deviation 1
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
-export const LENS_HEIGHT = PIPE_HEAD - 0.05;
-const half = Math.tan((K.cameraDiagonalDeg * Math.PI) / 360);
-export const CAMERA_FOV = { across: 2 * Math.atan(half * 0.8), tall: 2 * Math.atan(half * 0.6) }; // 4:3 picture
 
 /** Heat signal at the motion sensor: temperature difference x size / distance^2, faded by fog and rain. */
 export function heatSignal(a, d, temp, sunlight, beta) {
@@ -16,20 +13,18 @@ export function heatSignal(a, d, temp, sunlight, beta) {
 }
 const THRESHOLD = (8 * 0.6) / K.pirRange ** 2; // a walking person, 8 C warmer than the background, at the rated range
 
-/** How sure the AI is of an animal, on average: more pixels, contrast and light help; the crop hides its legs, and the
- *  edge of the picture may cut it off (part = share of it in the picture). */
-export function confidence(a, d, contrast, lux, part = 1) {
+/** How sure the AI is of an animal, on average: more pixels (`detail` per radian), contrast and light help; the crop hides
+ *  its legs, and the edge of the picture may cut it off (part = share of it in the picture). */
+export function confidence(a, d, contrast, light, detail, part = 1) {
   const tall = a.sp.height * a.scale, seen = clamp((tall - 0.7 * SITE.cropHeight) / tall, 0.15, 1);
-  const pixels = (tall * seen * K.pictureHeight) / (2 * Math.tan(CAMERA_FOV.tall / 2)) / d;
-  const light = clamp(Math.log(lux / K.darkLux) / Math.log(K.brightLux / K.darkLux), 0, 1);
-  const framed = clamp(part / 0.2, 0, 1) * (0.6 + 0.4 * part);
+  const pixels = (tall * seen * detail) / d, framed = clamp(part / 0.2, 0, 1) * (0.6 + 0.4 * part);
   return 0.95 * (1 - Math.exp(-pixels / 42)) * (0.55 + 0.45 * seen) * a.sp.known * framed * clamp((contrast - 0.04) / 0.3, 0, 1) * light;
 }
 
-/** Share of an animal's length, tail to nose, that is inside the picture taken at `spot`. */
-export function inPicture(a, spot) {
+/** Share of an animal's length, tail to nose, that is inside the picture taken at `spot` by a camera that sees this wide. */
+export function inPicture(a, spot, across = CAMERAS.ov2640.across) {
   const tail = a.sp.tail[0][1] * a.scale, nose = a.sp.muzzle[1] * a.scale; let n = 0;
-  for (let i = 0; i < 9; i++) { const p = a.world(0, tail + ((nose - tail) * i) / 8); if (Math.abs(wrap(Math.atan2(p.x - spot.x, p.z - spot.z) - spot.yaw)) < CAMERA_FOV.across / 2) n++; }
+  for (let i = 0; i < 9; i++) { const p = a.world(0, tail + ((nose - tail) * i) / 8); if (Math.abs(wrap(Math.atan2(p.x - spot.x, p.z - spot.z) - spot.yaw)) < across / 2) n++; }
   return n / 9;
 }
 
@@ -45,7 +40,7 @@ export class Guard {
   /** `bot`: the Fertobot it is in. */
   step(dt, world, bot) {
     this.t += dt; const t = this.t, { herd, light, temp, beta } = world, { spot } = bot;
-    if (bot.battery <= 0 && bot.solarW < 0.5) { this.state = 'off'; this.motion = false; this.beeps = false; this.seen = []; return; }
+    if (!bot.on) { this.state = 'off'; this.motion = false; this.beeps = false; this.seen = []; return; }
     if (this.state === 'off') this.state = 'asleep';
 
     const upright = bot.post.lean < 0.35; // a fallen sensor faces the ground
@@ -57,10 +52,11 @@ export class Guard {
     }
     if (this.motion) this.hold = t + K.motionHoldS;
 
+    const ready = !bot.camera.is.always && (world.cameraOn || bot.camera.viewed); // the board is awake and its camera runs
     if (this.state === 'asleep' && this.motion) {
-      this.state = 'waking'; this.until = t + K.wakeS; this.since = t; this.checked = this.hits = this.rings = this.streak = 0; this.recent = []; this.#say('Woken up by the motion sensor');
-    } else if (this.state === 'waking' && t >= this.until) { this.state = 'settling'; this.until = t + K.settleS; this.#say('Motion woke the board: checking for animals');
-    } else if (this.state === 'settling' && t >= this.until) { this.state = 'watching'; this.next = t; }
+      this.state = 'waking'; this.until = t + (ready ? 0 : K.wakeS); this.since = t; this.checked = this.hits = this.rings = this.streak = 0; this.recent = []; this.#say('Woken up by the motion sensor');
+    } else if (this.state === 'waking' && t >= this.until) { this.state = 'settling'; this.until = t + (ready || bot.camera.is.always ? 0 : K.settleS); this.#say('Motion woke the board: checking for animals');
+    } else if (this.state === 'settling' && t >= this.until && !bot.camera.starting) { this.state = 'watching'; this.next = t; }
     if (this.state === 'watching') {
       if (t >= this.next) { this.next = t + K.photoEveryS; this.#photo(world, bot); }
       if (t > this.hold && !this.ringing) { this.#say(`Motion ended after ${Math.round(t - this.since)} s: ${this.checked} photos checked, animal in ${this.hits}, alarm rang ${this.rings} time${this.rings === 1 ? '' : 's'}`); this.state = 'asleep'; this.seen = []; }
@@ -69,14 +65,14 @@ export class Guard {
     if (this.beeps && !was) { this.beepAt = t; herd.hear(world, bot); }
   }
 
-  #photo(world, { spot, post }) {
+  #photo(world, { spot, post, camera }) {
     this.photos++; this.checked++; this.beside = false; // beside: an animal is close, but outside the picture
     const now = [], t = this.t;
     for (const a of world.herd.list) {
-      const d = a.distanceTo(spot.x, spot.z), part = inPicture(a, spot); if (d > 40 || post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
+      const d = a.distanceTo(spot.x, spot.z), part = inPicture(a, spot, camera.is.across); if (d > 40 || post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
       // The answer differs from animal to animal, slowly with how it stands, and again in every photo
       let q = this.views.get(a); if (!q) this.views.set(a, (q = { look: bell(this.rnd), sure: 0 })); q.look = 0.975 * q.look + 0.22 * bell(this.rnd);
-      const mean = confidence(a, d, world.contrastAt(d), world.lux, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (q.look + bell(this.rnd)), 0, 0.97);
+      const mean = confidence(a, d, camera.contrast(d, world.beta), camera.seeing(world.lux, d, world.beta), camera.detail, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (q.look + bell(this.rnd)), 0, 0.97);
       if (c >= 0.25) { q.sure = q.sure ? q.sure + (c - q.sure) * 0.15 : c; now.push({ id: a.id, name: a.sp.seenAs, sure: c, steady: q.sure, t }); }
     }
     now.sort((a, b) => b.sure - a.sure); const best = now[0], hit = Boolean(best && best.sure >= K.minConfidence);

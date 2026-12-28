@@ -27,6 +27,29 @@ The panel faces the same way as the camera. On the south side of the field both 
 
 Animals walk in beside the first Fertobot until you choose an entry point yourself.
 
+## The camera
+
+Click the camera on a Fertobot, or **Camera** beside it, to see its live picture and to choose which camera is fitted. Each Fertobot keeps its own.
+
+| | OV2640 | 4 MP IP camera |
+| --- | --- | --- |
+| What it is | The camera of the ESP32-CAM board | A Wi-Fi bullet camera, like the Dahua IPC-HFW1430DS1-SAW |
+| Picture | 640 × 480 as in the sketch, up to 1600 × 1200 | 2560 × 1440, or smaller |
+| Sees | 54° wide | 90° wide |
+| Sends | Single JPEG pictures, about 10 a second | H.264 video, 20 pictures a second, 4 Mbit/s |
+| At night | Nothing beyond about 1 m, even with its flash light | Black and white by infrared light, up to about 30 m |
+| Power | 1.3 W while the board is awake | 2.2 W all the time, 4.7 W with infrared |
+
+You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines and softens the corners, each pixel counts light and adds noise, exposure and colours need a moment to settle, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, wind shakes the post, and weak Wi-Fi slows the pictures down.
+
+Scroll or pinch to zoom in, drag to move. **Save a photo** saves the picture in its real size.
+
+What the camera means for the Fertobot:
+
+- The IP camera takes more than the battery holds for a whole night: a full battery is empty between 1 and 3 at night, and the Fertobot stays off until the sun has charged it again.
+- The AI gets every photo 640 pixels wide (`--imgsz` in `serve.py`). The IP camera sees more of the field, but animals are smaller in that photo.
+- While you watch the OV2640, the board stays awake, as with `CAMERA_ONLY_ON_MOTION 0` in the sketch. With the sketch's own setting, new pictures come only after the motion sensor feels something.
+
 ## Animals
 
 Cow, goat, wild boar, nilgai, spotted deer and elephant. Press **Entry point** and tap the small map to choose where on the edge of the field they walk in. One click sends one animal, up to eight at a time. They eat at the real rate for their weight, tread plants down and leave hoofprints.
@@ -49,7 +72,8 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - How sure the AI is of each animal, and what it calls it (`known`, `swing` and `seenAs` in `src/animals/species.js`). These match what the default model (YOLOv9-c) said about 720 pictures from the simulated camera. Real animals may give other numbers. The default model has no goat, boar, nilgai or deer.
 - How loud the buzzer is (`buzzerDb` in `src/config.js`) and how loud a sound must be to frighten each animal (`startle` in `src/animals/species.js`).
 - How quickly the wind recovers behind the tall maize (`RECOVERY` in `src/physics/wind.js`).
-- How much light the camera needs (`darkLux` and `brightLux` in `src/config.js`).
+- How much noise in a photo makes the AI miss animals (`noisy`, `clean` and `greySkill` in `src/config.js`).
+- The camera values marked `(est.)` in `CAMERAS` in `src/config.js`, and how each camera treats colours and sharpness (`LOOK` in `src/scene/footage.js`).
 
 ## What is simulated
 
@@ -68,7 +92,9 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/world.js` |
 | Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
-| Motion sensor, camera and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
+| Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
+| Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
+| Camera picture | Lens, coloured pixels, Malvar's colour filling, white balance, tone curve, noise reduction, JPEG or H.264 | `scene/footage.js` |
 
 ## Simplifications
 
@@ -79,5 +105,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - About one raindrop in 60 is drawn (fewer on phones). Sizes and speeds are realistic, and the soil gets the full rainfall.
 - Only the maize shelters the Fertobot. The trees and the farmhouse do not slow the wind.
 - Fog and wind are set separately, so you can choose pairs that rarely happen outdoors, such as dense fog in a gale.
-- The picture is brightened at night, as your eyes would do. The Fertobot's camera is judged by the real light level.
+- The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
+- A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.
+- Dust, insects and spider webs on the lens are left out.
 - Wind, rain, animals and falling stay in real time when the clock is sped up.

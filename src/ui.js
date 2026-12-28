@@ -1,5 +1,6 @@
 import { SPECIES } from './animals/species.js';
 import { GUARD, POWER } from './config.js';
+import { wifi } from './physics/cameras.js';
 import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt, standing } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
 import { BOTS_MAX, PRESETS } from './physics/world.js';
@@ -13,6 +14,7 @@ const metres = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v < 9950 ? 1 : 0)} km` 
 const clock = (h) => { const m = Math.floor(h * 60) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const date = (d) => new Date(Date.UTC(2025, 0, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 const rainWord = (r) => (r < 0.1 ? 'none' : `${r < 10 ? r.toFixed(1) : r.toFixed(0)} mm/h`);
+const degrees = (a) => Math.round(a * 57.2958), pixels = ({ w, h }) => `${w} × ${h}`;
 const press = (sel, on) => document.querySelectorAll(sel).forEach((b) => b.setAttribute('aria-pressed', String(on(b))));
 
 let held = null; // slider being dragged: do not move it from under the finger
@@ -39,6 +41,14 @@ function placeName({ x, z }) {
   const L = FIELD.size, w = x - FIELD.x0, n = z - FIELD.z0, [ns, a] = n <= L / 2 ? ['north', n] : ['south', L - n], [ew, b] = w <= L / 2 ? ['west', w] : ['east', L - w];
   if (Math.hypot(L / 2 - w, L / 2 - n) < 3) return 'Middle of the field';
   return a < 2.5 && b < 2.5 ? `${cap(ns)}-${ew} corner` : `${Math.round(a)} m from the ${ns} edge, ${Math.round(b)} m from the ${ew} edge`;
+}
+
+/** Which camera is fitted, how it is set up, and its live picture. */
+function bindCamera(world, { watch, leave, refit, save, finds }) {
+  const of = () => world.bot.camera, on = (sel, fn) => document.querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b.dataset)));
+  on('[data-camera]', ({ camera }) => { if (of().kind === camera) return; of().fit(camera); if (of().is.always && matchMedia('(max-width:820px)').matches) of().size = of().is.sizes.length - 1; refit(); }); // a phone cannot show 4 million pixels
+  on('[data-night]', ({ night }) => { of().night = night; }); $('camSize').addEventListener('change', (e) => { of().size = +e.target.value; refit(); }); $('lamp').addEventListener('change', (e) => { of().lamp = e.target.checked; });
+  $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; }); $('finds').addEventListener('change', (e) => finds(e.target.checked)); $('watch').addEventListener('click', () => ($('feed').hidden ? watch() : leave())); $('photo').addEventListener('click', save);
 }
 
 let drawMap = () => {}, drawn = ''; // the map draws itself again when Fertobots have moved, or another one is chosen
@@ -88,7 +98,7 @@ function bindMap(world, { place, choose, count }) {
   drawMap = show; change('gate');
 }
 
-export function bindControls(world, { push, send, forces, ...field }) {
+export function bindControls(world, { push, send, forces, camera, ...field }) {
   const t = world.target;
   const show = () => {
     $('cloud').value = t.cloud * 100; $('rain').value = fromRain(t.rain); $('visibility').value = fromVis(t.visibility); $('wind').value = t.wind * 3.6; $('windFrom').value = t.windFrom; labels();
@@ -115,16 +125,16 @@ export function bindControls(world, { push, send, forces, ...field }) {
     Object.assign(t, PRESETS[b.dataset.preset]); show(); press('[data-preset]', (x) => x === b);
   }));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { world.timeScale = +b.dataset.speed; press('[data-speed]', (x) => x === b); }));
-  bindAnimals(world, send); bindMap(world, field); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
+  bindAnimals(world, send); bindMap(world, field); bindCamera(world, camera); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
   $('reset').addEventListener('click', () => world.post.reset());
   $('dry').addEventListener('click', () => world.soil.reset());
-  $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; });
   show(); readings(world);
 }
 
 const set = (id, text) => { const e = $(id); if (e.textContent !== text) e.textContent = text; };
 
-export function readings(world) {
+/** `footage`: the live picture, if you are watching one. */
+export function readings(world, footage) {
   const { bot, now, light, soil, sun } = world, { post, wind } = bot;
   if (held !== 'hour') $('hour').value = world.hour; if (held !== 'day') $('day').value = world.day;
   set('hourOut', clock(world.hour)); set('dayOut', date(world.day));
@@ -152,10 +162,25 @@ export function readings(world) {
   set('batteryNote', bot.loadW === 0 ? 'Empty, the Fertobot is off' : full && net >= 0 ? 'Full' : net >= 0 ? `Charging at ${net.toFixed(1)} W` : `Draining, ${hours > 48 ? `${Math.round(hours / 24)} days` : `${Math.round(hours)} hours`} left`);
 
   // An animal stands out until its contrast drops below about 5 percent
-  const reach = Math.log(1 / 0.05) / world.beta, sight = world.lux < GUARD.darkLux ? 'Too dark for a picture' : world.lux < GUARD.brightLux ? 'Dim light, weak pictures' : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
-  const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', `${sight}, ${Math.round(world.contrastAt(10) * 100)}% of contrast left at 10\u00a0m`); set('guard', about);
+  const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? 'Night vision is on' : see < 0.6 ? 'Dim light, noisy pictures' : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
+  const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', `${sight}, ${Math.round(camera.contrast(10, world.beta) * 100)}% of contrast left at 10\u00a0m`); set('guard', about); cameraNow(world, footage);
   set('water', `${soil.pond > 0.0004 ? `Water stands ${(standing(soil.pond).deep * 100).toFixed(1)} cm deep in the furrows` : 'No water stands in the furrows'}. ${(soil.total.runoff * 1000).toFixed(0)} mm of rain has run off.`);
   botsNow(world); animalsNow(world);
+}
+
+let shown = ''; // what the camera's controls were last set to
+/** The camera's controls, what it is doing, and the line under its picture. */
+function cameraNow(world, footage) {
+  const { bot } = world, { camera } = bot, { is, picture } = camera, live = Boolean(footage?.live), key = [camera.kind, camera.size, camera.night, camera.lamp].join();
+  if (key !== shown) {
+    shown = key; press('[data-camera]', (b) => b.dataset.camera === camera.kind); press('[data-night]', (b) => b.dataset.night === camera.night); $('camSize').innerHTML = is.sizes.map((s, i) => `<option value="${i}"${i === camera.size ? ' selected' : ''}>${pixels(s)}</option>`).join(''); $('lamp').checked = camera.lamp; $('nightBox').hidden = !is.always; $('lampBox').hidden = $('keepBox').hidden = is.always;
+    set('camView', `${degrees(is.across)}° wide, ${degrees(is.tall)}° high`); set('camNote', is.always ? 'It runs day and night, so it uses far more power. After dark it changes to black and white and lights the field with infrared.' : 'It sleeps with the ESP32 board. It has no night vision, and its small flash light reaches only about 1 metre.');
+  }
+  const net = wifi(bot.spot, is.mbps), { stats, exposed, gain, zoom } = footage ?? {}, data = !live || !stats.kb ? '' : is.always ? `${(stats.kbps / 1000).toFixed(1)} Mbit/s` : `${stats.kb.toFixed(0)} KB a picture`, none = '–';
+  set('cameraOf', world.bots.length > 1 ? `Camera of ${nameOf(world)}` : 'Camera'); set('watch', footage?.bot ? 'Back to the farm' : 'See its live picture'); $('photo').disabled = !live;
+  set('camShutter', !live ? none : exposed > 0.3 ? `${exposed.toFixed(1)} s` : `1/${Math.round(1 / exposed)} s`); set('camGain', live ? `${gain.toFixed(gain < 9.95 ? 1 : 0)}×` : none); set('camData', data || none);
+  set('camNet', `${Math.round(net.dbm)} dBm, ${Math.round(net.d)} m from the house`.replace('-', '−')); set('camPower', !bot.on ? 'Off' : camera.running ? `${camera.watts.toFixed(1)} W${camera.infrared ? ' with infrared' : ''}` : `Asleep, ${POWER.sleepW} W`);
+  if (!footage?.bot) return; const { trouble } = footage; $('feedLive').classList.toggle('out', !live); set('feedLive', live ? 'LIVE' : 'OFF'); set('feedNote', trouble); set('feedInfo', live ? [pixels(picture), `${Math.round(stats.fps)} fps`, data].filter(Boolean).join(', ') : `${is.name}, ${pixels(picture)}`); $('unzoom').hidden = zoom.k < 1.01; set('unzoom', `${zoom.k.toFixed(1)}×, zoom out`);
 }
 
 /** How many there are, and a button for each with what it is doing. */
@@ -170,15 +195,16 @@ function botsNow(world) {
 
 /** What the electronics of one are doing: a few words, and a sentence. */
 function guardSays(world, bot) {
-  const { herd } = world, { guard, spot } = bot, its = nameOf(world, world.bots.indexOf(bot)), Its = cap(its);
+  const { herd } = world, { guard, spot, camera } = bot, ip = camera.is.always, open = ip || camera.viewed || world.cameraOn, its = nameOf(world, world.bots.indexOf(bot)), Its = cap(its);
   const best = guard.seen[0], real = best && herd.list.find((x) => x.id === best.id)?.sp.name.toLowerCase(), sure = best && Math.round(best.steady * 100), other = best && real && real !== best.name ? ` The AI knows only 10 animals and has no ${real}.` : '';
   const { recent } = guard, found = recent.filter(Boolean).length;
   if (guard.state === 'off') return ['No power', `The battery is empty, so ${its} is off.`];
   if (guard.ringing) return ['Buzzer on', 'The buzzer is on for 5 seconds. Animals close enough to be startled run away.'];
+  if (camera.starting) return ['Starting', 'The power is back, and the camera is starting.'];
   const near = Math.min(...herd.list.filter((x) => x.state !== 'enter').map((x) => x.distanceTo(spot.x, spot.z)));
-  if (guard.state === 'asleep') return ['Asleep', `${near > GUARD.pirRange && near < 99 ? `The nearest animal is ${near.toFixed(0)} m away. ` : ''}${Its} sleeps until something warm moves within about ${GUARD.pirRange}\u00a0m of its motion sensor.`];
-  if (guard.state !== 'watching') return ['Waking up', 'The motion sensor felt something warm move. The camera is starting.'];
-  if (!best) return ['Watching', guard.beside ? 'The motion sensor feels an animal, but it is outside the camera’s view. The sensor covers 110°, the camera only 55°.' : 'The camera checks 4 photos a second. No animal found yet.'];
+  if (guard.state === 'asleep') return [open ? 'Waiting' : 'Asleep', `${near > GUARD.pirRange && near < 99 ? `The nearest animal is ${near.toFixed(0)} m away. ` : ''}${open ? `The camera is on, but the AI checks its photos only after something warm moves within about ${GUARD.pirRange}\u00a0m.` : `${Its} sleeps until something warm moves within about ${GUARD.pirRange}\u00a0m of its motion sensor.`}`];
+  if (guard.state !== 'watching') return ['Waking up', `The motion sensor felt something warm move. The ${ip ? 'board' : 'camera'} is starting.`];
+  if (!best) return ['Watching', guard.beside ? `The motion sensor feels an animal, but it is outside the camera’s view. The sensor covers ${GUARD.pirAngleDeg}°, the camera only ${degrees(camera.is.across)}°.` : 'The AI checks 4 photos a second. No animal found yet.'];
   if (!recent.slice(-4).some(Boolean)) return ['Not sure', `Perhaps ${a(best.name)}, but the AI must be 50% sure to act.${other.replace('The AI', 'It')}`];
   return [cap(best.name), `${cap(a(best.name))}, about ${sure}% sure, in ${found} of the last ${recent.length} photos.${other}${guard.alarm ? '' : ' The buzzer is off, so the animal stays.'}`];
 }

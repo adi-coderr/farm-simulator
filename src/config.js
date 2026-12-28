@@ -17,8 +17,9 @@ export const POWER = {
   batteryWh: 37,             // 10 Ah at 3.7 V (est.)
   maxChargeC: 0.5,           // lithium cells are normally charged in 2 hours or slower
   chargeEfficiency: 0.95,
+  restart: 0.05,             // once empty, everything stays off until the battery is this full again (est.)
   sleepW: 0.03,              // ESP32 asleep, PIR sensor awake (est.)
-  cameraW: 1.3,              // camera and Wi-Fi running, about 260 mA at 5 V (est.)
+  boardW: 0.6,               // ESP32 awake on Wi-Fi without its camera, about 120 mA at 5 V (est.)
   buzzerW: 0.15,             // 30 mA at 5 V (est.)
 };
 
@@ -29,9 +30,34 @@ export const GUARD = {
   photoEveryS: 0.25, motionHoldS: 5,       // CHECK_EVERY_MS, MOTION_HOLD_MS
   minConfidence: 0.5, photosToRing: 2,     // ANIMAL_MIN_CONF, ANIMAL_PHOTOS_TO_RING
   ringS: 5, pauseS: 10, beepOnS: 0.4, beepOffS: 0.2, // ALARM_*_MS, BUZZER_BEEP_*_MS
-  cameraDiagonalDeg: 66, pictureHeight: 480, // OV2640 lens, 640 x 480 photos; a GC2145 camera sends 320 x 240 (set 240)
-  darkLux: 0.5, brightLux: 15,             // no usable picture below, clean picture above (est.)
+  aiWidth: 640,                            // serve.py makes every photo this wide for the AI (--imgsz)
+  noisy: 0.5, clean: 5, greySkill: 0.85,   // signal to noise in that photo at which the AI sees nothing, and everything; its skill on night vision pictures (est.)
   buzzerDb: 85,                            // loudness 10 cm from a small active buzzer on 5 V (est.)
+};
+
+/**
+ * The cameras you can fit. OV2640: OmniVision's data sheet and Espressif's esp32-camera driver. 4 MP: the data sheet of a
+ * Dahua IPC-HFW1430DS1-SAW, a Wi-Fi bullet camera.
+ * lens: a point t radians off the middle lands f t (1 + a t^2 + b t^4) picture widths from it; F is the f-number.
+ * sense: electrons one pixel collects from 1 lux in 1 second. well: electrons it can hold. read: noise added when it is read.
+ * join: pixels that work as one in smaller pictures, which makes them less noisy.
+ */
+export const CAMERAS = {
+  ov2640: {
+    name: 'OV2640', aspect: 4 / 3, lens: { f: 1.013, a: 0.2147, b: 0.0147, F: 2.4 },   // 66 degrees corner to corner, bends lines outward by 5 % (est.)
+    sizes: [{ w: 320, h: 240, fps: 25, kb: 15, join: 4 }, { w: 640, h: 480, fps: 25, kb: 50, join: 4 }, { w: 800, h: 600, fps: 25, kb: 75, join: 4 }, { w: 1600, h: 1200, fps: 8, kb: 230, join: 1 }], first: 1, // at the sketch's 20 MHz clock; kb: size of one JPEG of the field
+    sense: 8000, well: 12000, read: 38, shortest: 1 / 16800, gain: 8, aim: 0.23, // the driver's gain limit and brightness
+    watts: 1.3, always: false, bootS: 2.5,             // board, camera and Wi-Fi, about 260 mA at 5 V (est.)
+    lampCd: 15, lampW: 0.65, mbps: 6.5,    // flash light on the board: 0.13 A at 5 V, its brightness (est.); best Wi-Fi speed of an ESP32 (est.)
+  },
+  ip4mp: {
+    name: '4 MP IP camera', aspect: 16 / 9, lens: { f: 0.6361, a: 0.0997, b: -0.159, F: 2 }, // 2.8 mm: 90 degrees across, 50 tall, 107 corner to corner
+    sizes: [{ w: 2560, h: 1440, fps: 20, kbps: 4096, join: 1 }, { w: 1920, h: 1080, fps: 20, kbps: 3072, join: 1.78 }, { w: 1280, h: 720, fps: 20, kbps: 2048, join: 4 }], first: 0,
+    sense: 12000, well: 8000, read: 2, shortest: 1e-5, slowest: 1 / 25, gain: 64, aim: 0.2,
+    watts: 2.2, always: true,              // 2 W at 12 V, plus what is lost in making 12 V from the battery
+    bootS: 35, infrared: 1, lampW: 2.5, nightLux: 2.5, dayLux: 6, holdS: 5, // seconds to start (est.); W/sr of 850 nm light, enough for the 30 m it promises (est.); when it changes to night vision and back (est.)
+    mbps: 40,
+  },
 };
 
 export const SITE = {
