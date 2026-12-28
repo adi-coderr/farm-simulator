@@ -25,6 +25,9 @@ export function seasonal(monthly, day) {
   return monthly[i] + (monthly[(i + 1) % 12] - monthly[i]) * (m - i);
 }
 
+/** Where the air is in its daily swing, -1 to 1: coldest at sunrise, about 6, and warmest at 15. It cools fast in the evening and slowly before dawn (est.). */
+export function warmth(hour) { const t = (hour + 9) % 24; return t < 15 ? Math.cos(Math.PI * (t / 15) ** 0.7) : -Math.cos((Math.PI * (t - 15)) / 9); }
+
 export class World {
   constructor({ rnd = Math.random, year = 2026, dayOfYear = 172, hour = 10 } = {}) {
     this.target = { ...PRESETS.sun };   // what the controls ask for
@@ -74,7 +77,7 @@ export class World {
 
     // Air: season, time of day and cloud set the temperature. Fog forms when air has cooled to its dew point.
     const foggy = clamp(Math.log(1000 / n.visibility) / 1.5, 0, 1), wet = clamp(n.rain / 5, 0, 1), dew = seasonal(SITE.dewC, this.day);
-    const fair = seasonal(SITE.meanC, this.day) + seasonal(SITE.swingC, this.day) * (1 - 0.6 * n.cloud) * Math.cos((2 * Math.PI * (this.hour - 15)) / 24);
+    const fair = seasonal(SITE.meanC, this.day) + seasonal(SITE.swingC, this.day) * (1 - 0.6 * n.cloud) * warmth(this.hour);
     const rainy = Math.max(Math.min(fair, dew), fair - 3.5 * wet);
     this.temp = rainy + (Math.min(rainy, dew + 1.5) - rainy) * foggy;
     this.humidity = Math.max(Math.min(1, satVapour(dew) / satVapour(this.temp)), 0.93 * wet, foggy);

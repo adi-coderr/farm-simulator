@@ -46,7 +46,7 @@ async function start() {
   size(); new ResizeObserver(size).observe(canvas); views.set('front');
 
   // Click the Fertobot to push it at that point; click another one to choose it. Click a camera to see its picture. Click an animal to lead it, and then the ground to send it there
-  const ray = new THREE.Raycaster(), v = new THREE.Vector3(); let down = null; canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+  const ray = new THREE.Raycaster(), v = new THREE.Vector3(); let down = null; canvas.addEventListener('pointerdown', (e) => { down = e.button ? null : [e.clientX, e.clientY]; }); // the other mouse buttons only move the view
   canvas.addEventListener('pointerup', (e) => {
     if (!down || views.name === 'eye' || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return; const r = canvas.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), camera); const hit = bots.hit(ray), i = bots.cameraAt(camera, r.width, r.height, e.clientX - r.left, e.clientY - r.top, hit), found = animals.hit(ray), { herd } = world;
     if (i >= 0) watch(i); else if (found && found.a.state !== 'flee' && !(hit?.distance < found.distance)) { map.change('herd'); herd.picked = found.a; } else if (hit) { if (hit.i === world.chosen) push(Math.max(0.2, hit.point.y)); else choose(hit.i); } else if (herd.picked) { const p = ground(ray.ray); if (p) herd.send(herd.picked, p.x, p.z); else herd.picked = null; } // a click on the sky lets it go

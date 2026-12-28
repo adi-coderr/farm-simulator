@@ -116,7 +116,7 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Wind force | Flat-plate force on the panel, drag on its frame and on the pipe; gusts smaller than the panel push it less (Vickery) | `physics/post.js` |
 | Standing, bending or falling | Bending pipe on yielding soil: it sways, stays bent if overloaded, works loose and falls | `physics/post.js` |
 | Soil water and strength | Richards equation for loam, rain water standing in the furrows, Manning run-off, FAO-56 evaporation and drying; wet soil holds less | `physics/soil.js` |
-| Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/world.js` |
+| Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/fertobot.js` |
 | Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
 | Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |

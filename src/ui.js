@@ -98,7 +98,7 @@ function bindMap(world, { place, choose, count, lead }) {
   const point = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse());
   const pick = (p) => { if (setting === 'spot') draft = standAt(p.x, p.y); else if (setting === 'gate') herd.enterAt(nearestEdge(p.x, p.y)); else if (who) draft = herd.room(who, p.x, p.y); show(); };
   map.addEventListener('pointerdown', (e) => {
-    settle(); map.setPointerCapture(e.pointerId); const p = point(e); if (setting === 'gate') { pick(p); return; }
+    if (e.button) return; settle(); map.setPointerCapture(e.pointerId); const p = point(e); if (setting === 'gate') { pick(p); return; }
     if (setting === 'herd') { // a dot: that animal, and it comes along when you drag; elsewhere: the one you lead goes there
       const off = (a) => a.distanceTo(p.x, p.y), near = herd.list.filter((a) => a.state !== 'flee' && off(a) < (e.pointerType === 'mouse' ? 2.6 : 4.2)).sort((a, b) => off(a) - off(b))[0]; if (near) { grab = p; lead.pick(near); } who = near ?? herd.led; if (near) show(); else pick(p); return;
     }
@@ -132,11 +132,12 @@ export function bindControls(world, { push, send, forces, camera, ...field }) {
     $('windOut').textContent = `${Math.round(t.wind * 3.6)} km/h`; $('windFromOut').textContent = compass(t.windFrom);
   };
   const on = (id, fn) => {
-    $(id).addEventListener('input', (e) => { held = id; fn(+e.target.value); labels(); });
+    $(id).addEventListener('input', (e) => { held = id; fn(+e.target.value); labels(); if (id in t) press('[data-preset]', () => false); }); // your own weather now, none of the three
     $(id).addEventListener('change', () => { held = null; });
   };
-  on('cloud', (x) => { t.cloud = x / 100; });
-  on('rain', (x) => { t.rain = toRain(x); if (t.rain > 0 && t.cloud < 0.7) { t.cloud = 0.7; $('cloud').value = 70; } }); // no rain without cloud
+  // No rain without cloud: rain brings cloud, and stops when the sky clears
+  on('cloud', (x) => { t.cloud = x / 100; if (t.rain > 0 && t.cloud < 0.7) { t.rain = 0; $('rain').value = 0; } });
+  on('rain', (x) => { t.rain = toRain(x); if (t.rain > 0 && t.cloud < 0.7) { t.cloud = 0.7; $('cloud').value = 70; } });
   on('visibility', (x) => { t.visibility = toVis(x); });
   on('wind', (x) => { t.wind = x / 3.6; });
   on('windFrom', (x) => { t.windFrom = x; });
@@ -181,9 +182,9 @@ export function readings(world, footage) {
 
   set('solar', `${bot.solarW.toFixed(1)} W`); set('solarNote', sun.elevation > 0 ? `${Math.round(bot.poa)} W/m² on the glass, cells ${Math.round(bot.cellTemp)} °C` : 'No sunlight');
   const net = bot.chargeW, full = bot.battery >= POWER.batteryWh - 0.01, pct = Math.round((bot.battery / POWER.batteryWh) * 100);
-  const hours = bot.battery / Math.max(-net, 1e-9);
+  const hours = bot.battery / Math.max(-net, 1e-9), left = hours > 48 ? `${Math.min(99, Math.round(hours / 24))} days` : hours > 1.5 ? `${Math.round(hours)} hours` : `${Math.max(2, Math.round(hours * 60))} minutes`;
   set('battery', `${pct}%`);
-  set('batteryNote', bot.loadW === 0 ? 'Empty, the Fertobot is off' : full && net >= 0 ? 'Full' : net >= 0 ? `Charging at ${net.toFixed(1)} W` : `Draining, ${hours > 48 ? `${Math.round(hours / 24)} days` : `${Math.round(hours)} hours`} left`);
+  set('batteryNote', bot.loadW === 0 ? 'Empty, the Fertobot is off' : full && net >= 0 ? 'Full' : net >= 0 ? `Charging at ${net.toFixed(1)} W` : `Draining, ${left} left`);
 
   // An animal stands out until its contrast drops below about 5 percent
   const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? 'Night vision is on' : see < 0.6 ? `Dim light, ${camera.is.gain < 10 ? 'dark' : 'noisy'} pictures` : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
@@ -230,7 +231,7 @@ function guardSays(world, bot) {
   if (guard.state !== 'watching') return ['Waking up', `The motion sensor felt something warm move. The ${ip ? 'board' : 'camera'} is starting.`];
   if (!best) return ['Watching', guard.beside ? `The motion sensor feels an animal, but it is outside the camera’s view. The sensor covers ${GUARD.pirAngleDeg}°, the camera only ${degrees(camera.is.across)}°.` : 'The AI checks 4 photos a second. No animal found yet.'];
   if (!recent.slice(-4).some(Boolean)) return ['Not sure', `Perhaps ${a(best.name)}, but the AI must be 50% sure to act.${other.replace('The AI', 'It')}`];
-  return [cap(best.name), `${cap(a(best.name))}, about ${sure}% sure, in ${found} of the last ${recent.length} photos.${other}${guard.alarm ? '' : ' The buzzer is off, so the animal stays.'}`];
+  return [cap(best.name), `${cap(a(best.name))}, about ${sure}% sure, in ${recent.length > 1 ? `${found} of the last ${recent.length} photos` : 'the first photo'}.${other}${guard.alarm ? '' : ' The buzzer is off, so the animal stays.'}`];
 }
 
 function animalsNow({ herd, crop }) {
