@@ -12,8 +12,8 @@ h1{font-size:24px;line-height:1.1;font-weight:750;font-stretch:112%}
 header p{font-size:14px;margin-top:4px;color:#d6dcee;font-variant-numeric:tabular-nums}
 .views{position:absolute;right:14px;top:14px;display:flex;background:var(--pipe)}
 button{font:inherit;font-weight:600;color:var(--ink);background:none;border:1px solid var(--line);min-height:44px;padding:8px 12px;cursor:pointer;touch-action:manipulation}
-button:hover:not(:disabled){background:#e6e3d6}
-button:disabled{color:#8b8e94;cursor:default}
+button:hover:not(:disabled,[aria-disabled=true]){background:#e6e3d6}
+button:is(:disabled,[aria-disabled=true]){color:#8b8e94;cursor:default}
 button[aria-pressed=true],button[aria-pressed=true]:hover{background:var(--navy);border-color:var(--navy);color:#fff}
 .views button+button,.seg button+button{border-left:0}
 .read{display:grid;grid-template-columns:1.5fr repeat(4,1fr);font-variant-numeric:tabular-nums}

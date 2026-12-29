@@ -15,11 +15,11 @@ export const U = {
   uSH: { value: Array.from({ length: 9 }, () => new THREE.Vector3()) }, uHorizon: { value: null }, uBeta: { value: 0 }, uClip: { value: 100 },
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
   uLens: { value: new THREE.Vector4() }, // while a camera's picture is drawn: focal length in half pictures across and up, and how the lens bends lines. x = 0: your own eyes
-  uLamp: { value: new THREE.Vector4() }, uLampAt: { value: new THREE.Vector3() }, uLampWay: { value: new THREE.Vector3(0, 0, -1) }, uGrey: { value: 0 }, // a lamp on a camera: strength and beam, place and direction as the viewer sees them; share of infrared in the picture
+  uLamp: { value: new THREE.Vector4() }, uLampAt: { value: new THREE.Vector3() }, uLampWay: { value: new THREE.Vector3(0, 0, -1) }, uGrey: { value: 0 }, uInfra: { value: 0 }, // a lamp on a camera: strength and beam, place and direction as the viewer sees them; share of infrared in the picture, and in the lamp's own light
   uBare: { value: new THREE.Vector3() }, // how much infrared daylight a camera without infrared filter adds to each colour. 0: with the filter, and your own eyes
 };
-/** Light from the sky as a camera without infrared filter gets it: blue sky sends little infrared, cloud and fog as much as visible light. */
-export const BARE = /* glsl */`uniform vec3 uBare; vec3 bare( vec3 c ) { return c + uBare * c.r * min( c.r / max( c.b, 1e-6 ), 1.2 ); }`;
+/** Light from the sky as a camera without infrared filter gets it: blue sky sends little infrared, cloud and fog as much as visible light. The picture can hold no more than 65504, which the sun would exceed. */
+export const BARE = /* glsl */`uniform vec3 uBare; vec3 bare( vec3 c ) { return min( c + uBare * c.r * min( c.r / max( c.b, 1e-6 ), 1.2 ), vec3( 6e4 ) ); }`;
 
 /** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. */
 export function updateWind(wind, time) {
@@ -45,7 +45,7 @@ export const SKY_UV = /* glsl */`
   vec2 skyUV( vec3 d ) { float e = asin( clamp( d.y, -1.0, 1.0 ) ) / 1.5707963; return vec2( atan( d.z, d.x ) / 6.2831853 + 0.5, 0.5 + 0.5 * sign( e ) * sqrt( abs( e ) ) ); }`;
 
 const FRAG_PARS = /* glsl */`
-  uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime, uGrey; uniform vec3 uSun, uLampAt, uLampWay; uniform vec4 uLamp; varying vec3 vRay;
+  uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime, uGrey, uInfra; uniform vec3 uSun, uLampAt, uLampWay; uniform vec4 uLamp; varying vec3 vRay;
   ${SKY_UV} ${BARE}
   vec3 toWorld( vec3 v ) { return ( vec4( v, 0.0 ) * viewMatrix ).xyz; }
   /** Light arriving on a surface facing n from the whole sky and the ground (second-order spherical harmonics). */
@@ -62,11 +62,20 @@ const AMBIENT = THREE.ShaderChunk.lights_fragment_begin
     #else
       vec3 radiance = skyIrradiance( toWorld( reflect( - geometryViewDir, radianceNormal ) ) ) * RECIPROCAL_PI * occlusion;
     #endif`)
-  .replace('SunLightShadow sunLightShadow;', '').replace('sunLightShadow = sunLightShadows[ i ];', '').replace('getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )', 'sunShade()') + /* glsl */`
-  if ( uLamp.w > 0.0 ) { // the lamp beside a camera's lens; what it does not reach is hidden from the camera too
+  .replace('SunLightShadow sunLightShadow;', '').replace('sunLightShadow = sunLightShadows[ i ];', '').replace('getSunShadow( sunShadowMap[ i ], sunLightShadow, UNROLLED_LOOP_INDEX )', 'sunShade()');
+/** After all the daylight, and what a camera without infrared filter adds to that: the lamp beside a camera's lens. What it does not reach is hidden from the camera too. */
+const LAMP = /* glsl */`
+  if ( uBare.r > 0.0 ) {
+    reflectedLight.directSpecular = bare( reflectedLight.directSpecular ); reflectedLight.indirectSpecular = bare( reflectedLight.indirectSpecular );
+    #ifdef USE_CLEARCOAT
+      clearcoatSpecularDirect = bare( clearcoatSpecularDirect ); clearcoatSpecularIndirect = bare( clearcoatSpecularIndirect );
+    #endif
+  }
+  if ( uLamp.w > 0.0 ) {
     vec3 to = uLampAt - geometryPosition; float far = max( length( to ), 0.02 ); IncidentLight lamp; lamp.visible = true; lamp.direction = to / far;
     lamp.color = uLamp.rgb * pow( max( - dot( lamp.direction, uLampWay ), 0.0 ), uLamp.w ) / ( far * far ) * exp( - uBeta * far );
-    RE_Direct( lamp, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+    PhysicalMaterial m = material; m.diffuseColor = own; m.diffuseContribution = own * ( 1.0 - metalnessFactor ); m.specularColorBlended = mix( material.specularColor, own, metalnessFactor );
+    RE_Direct( lamp, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, m, reflectedLight );
   }`;
 const MAPS = THREE.ShaderChunk.lights_fragment_maps.replace('irradiance += getIBLIrradiance( geometryNormal );', ''); // the sky already gives this
 if (!AMBIENT.includes('sunShade()') || !AMBIENT.includes('skyIrradiance( toWorld( geometryNormal ) )') || MAPS === THREE.ShaderChunk.lights_fragment_maps) console.warn('three.js lighting code changed: check scene/shading.js');
@@ -114,9 +123,10 @@ export function lit(material, { key = '', pars = '', move = [], vertex = [], fra
         }
         #undef RE_Direct
         #define RE_Direct RE_Leaf`]] : []),
-      ...fragment, ['lights_physical_fragment', `if ( uGrey + uBare.r > 0.0 ) { // in infrared leaves are pale, and dark things less dark. Leaves turn pale only beyond the deepest red, so they add less red than other things do
-        float pale = ${leaf ? '0.38 + 0.6 * dot( diffuseColor.rgb, vec3( 0.3, 0.5, 0.2 ) )' : '0.9 * pow( max( diffuseColor.r, 0.0 ), 0.65 )'}; vec3 c = diffuseColor.rgb * ( 1.0 - uGrey ), more = pale * ( uGrey + uBare * ${leaf ? 'vec3( 0.72, 1.27, 0.91 )' : 'vec3( 0.84, 0.97, 0.9 )'} ); diffuseColor.rgb = c + more;${leaf ? ' through = ( c * through + more ) / max( c + more, vec3( 1e-4 ) );' : ''} }`, 'before'],
-      ['lights_fragment_end', 'if ( uBare.r > 0.0 ) { reflectedLight.directSpecular = bare( reflectedLight.directSpecular ); reflectedLight.indirectSpecular = bare( reflectedLight.indirectSpecular ); }'],
+      ...fragment, ['lights_physical_fragment', `vec3 own = diffuseColor.rgb; // the colour of this place in the lamp's light
+      if ( uGrey + uBare.r > 0.0 ) { // in infrared leaves are pale, and dark things less dark. Leaves turn pale only beyond the deepest red, so they add less red than other things do. Metals mirror the infrared in their surroundings instead
+        float pale = ${leaf ? '0.38 + 0.6 * dot( diffuseColor.rgb, vec3( 0.3, 0.5, 0.2 ) )' : '0.9 * pow( max( diffuseColor.r, 0.0 ), 0.65 )'}; own = mix( own, vec3( pale ), uInfra ); vec3 c = diffuseColor.rgb * ( 1.0 - uGrey ), more = pale * ( uGrey + uBare * ( 1.0 - metalnessFactor ) * ${leaf ? 'vec3( 0.72, 1.27, 0.91 )' : 'vec3( 0.84, 0.97, 0.9 )'} ); diffuseColor.rgb = c + more;${leaf ? ' through = ( c * through + more ) / max( c + more, vec3( 1e-4 ) );' : ''} }`, 'before'],
+      ['lights_fragment_end', LAMP],
       ['opaque_fragment', `gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( uClip ) );${air ? `
         { float far = length( vRay ); vec3 d = vRay / far; d.y = max( d.y, 0.012 ); // what the air between here and the eye takes away, and adds
           gl_FragColor.rgb = mix( bare( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb ), gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);

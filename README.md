@@ -47,7 +47,7 @@ Measured on real pictures and on pictures from the simulator:
 | | Real | Simulated |
 | --- | --- | --- |
 | OV2640, width of a sharp edge at 1600 × 1200 | 1.8–2.2 pixels | 1.9–2.0 pixels |
-| OV2640, red lost towards the corners | 18–35% | 27% |
+| OV2640 with infrared filter (0 lights), red lost towards the corners | 18–35% | 27% |
 | IP camera, width of a sharp edge by day | 1.1–1.5 pixels | 1.4 pixels |
 | IP camera, the same at night | 1.2–2.1 pixels | 1.7–1.8 pixels |
 | IP camera, noise in dark places at night (of 255 levels) | 0.3–1.8 | 0.2–1.1 |
@@ -123,7 +123,7 @@ The Fertobot reacts as `esp32_wifi_cam.ino` does: it sleeps, wakes when the moti
 
 These parts are estimates, to be replaced when you have tests on the real product:
 
-- How sure the AI is of each animal, and what it calls it (`known`, `swing` and `seenAs` in `src/animals/species.js`). These match what the default model (YOLOv9-c) said about 720 pictures from the simulated camera. Real animals may give other numbers. The default model has no goat, boar, nilgai or deer.
+- How sure the AI is of each animal, and what it calls it (`known`, `swing` and `seenAs` in `src/animals/species.js`). These match what the default model (YOLOv9-c) said about 720 pictures from the simulated OV2640 with its infrared filter. Real animals may give other numbers. The default model has no goat, boar, nilgai or deer.
 - How loud the buzzer is (`buzzerDb` in `src/config.js`) and how loud a sound must be to frighten each animal (`startle` in `src/animals/species.js`).
 - How quickly the wind recovers behind the tall maize (`RECOVERY` in `src/physics/wind.js`).
 - How much noise in a photo makes the AI miss animals (`noisy`, `clean` and `greySkill` in `src/config.js`).
@@ -162,5 +162,6 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
 - A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.
 - Animals do not notice the infrared lights. Real ones may see their faint red glow.
+- A camera's picture is lit only by its own lights, not by those of another Fertobot.
 - How often insects fly past the camera at night is an estimate. Dust and spider webs on the lens are left out.
-- Wind, rain, animals and falling stay in real time when the clock is sped up.
+- Wind, rain, animals and falling stay in real time when the clock is sped up. The power that the board takes while an animal is there, or while you watch, counts in real time too, so a visit takes the same from the battery at every clock speed. The IP camera, and an OV2640 with **Keep the camera running** ticked, follow the clock.

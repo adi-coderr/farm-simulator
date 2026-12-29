@@ -41,7 +41,7 @@ export const GUARD = {
  * lens: a point t radians off the middle lands f t (1 + a t^2 + b t^4) picture widths from it; F is the f-number.
  * sense: electrons one pixel collects from 1 lux in 1 second. well: electrons it can hold. read: noise added when it is read.
  * join: pixels that work as one in smaller pictures, which makes them less noisy.
- * lights: infrared lights of 850 nm. Each sends `each` W/sr to the middle, half of that `half` degrees beside it, and takes `watts` from the
+ * lights: infrared lights of 850 nm. Each sends `each` W/sr to the middle at a current of `amps`, half of that `half` degrees beside it, and takes `watts` from the
  * battery. They come on below nightLux and go off above dayLux, once it has been so for holdS seconds.
  */
 export const CAMERAS = {
@@ -53,7 +53,7 @@ export const CAMERAS = {
     lampCd: 20, lampW: 0.65, mbps: 6.5,    // flash light on the board: 0.13 A at 5 V, its brightness (est.; a user measured 25,600 lux at 3 cm, which is 23 cd); best Wi-Fi speed of an ESP32 (est.)
     // Lights to put beside it, in pairs: typical values of the LED's data sheet at 0.35 A, which comes straight from the 3.7 V battery. They need the OV2640 without
     // infrared filter, and set_gainceiling in the sketch for the higher gain limit: 16 leaves an animal 7 m away dark, 64 burns out what is near. When they come on and go off (est.)
-    lights: { name: 'Vishay VSMA1085250', first: 6, most: 8, each: 0.5, half: 28, watts: 1.3, nightLux: 10, dayLux: 25, holdS: 1, gain: 32 },
+    lights: { name: 'Vishay VSMA1085250', first: 6, most: 8, amps: 0.35, each: 0.5, half: 28, watts: 1.3, nightLux: 10, dayLux: 25, holdS: 1, gain: 32 },
   },
   ip4mp: {
     name: '4 MP IP camera', aspect: 16 / 9, lens: { f: 0.6361, a: 0.0997, b: -0.159, F: 2 }, // 2.8 mm: 90 degrees across, 50 tall, 107 corner to corner

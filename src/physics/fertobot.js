@@ -17,7 +17,7 @@ export class Fertobot {
   /** Dug in again at another spot. */
   moveTo(spot) { Object.assign(this.spot, spot); this.post.reset(); this.guard.restart(); this.crushed = false; }
 
-  /** `sim`: seconds that pass on the simulated clock, which the battery follows. */
+  /** `sim`: seconds that pass on the simulated clock, which the battery follows. Animals move in real time (`dt`), and so do you: what the board uses for them and for you is counted in real time too, or one visit would empty the battery when the clock runs fast. */
   step(dt, sim, world) {
     const air = this.wind.at(PANEL_Y, this.wind.gust(0, SPREAD));
     this.windNow += (Math.hypot(air.x, air.z) - this.windNow) * (1 - Math.exp(-dt / 0.7)); // a wind meter needs most of a second to follow a gust
@@ -33,14 +33,14 @@ export class Fertobot {
 
     // Electronics and battery. Lithium cells take a limited current, and less as they fill up.
     // An IP camera runs day and night by itself; the OV2640 is part of the board and sleeps with it.
-    const { camera, guard } = this, { is } = camera, up = () => guard.awake || (!is.always && (world.cameraOn || camera.viewed)); if (this.battery <= 0) this.on = false; else if (this.battery > POWER.restart * POWER.batteryWh) this.on = true;
+    const { camera, guard } = this, { is } = camera, kept = !is.always && world.cameraOn, up = () => guard.awake || kept || (!is.always && camera.viewed), takes = (awake) => (is.always ? camera.watts + (awake ? POWER.boardW : POWER.sleepW) : awake ? camera.watts : POWER.sleepW); if (this.battery <= 0) this.on = false; else if (this.battery > POWER.restart * POWER.batteryWh) this.on = true;
     camera.step(Math.max(dt, sim), world.lux, this.on); guard.step(dt, world, this);
     camera.running = this.on && (is.always || up());
-    this.loadW = !this.on ? 0 : (is.always ? camera.watts + (up() ? POWER.boardW : POWER.sleepW) : up() ? camera.watts : POWER.sleepW) + (guard.ringing ? POWER.buzzerW : 0);
-    const room = clamp((1 - this.battery / POWER.batteryWh) / 0.1, 0, 1), most = POWER.maxChargeC * POWER.batteryWh * room;
-    const spare = this.solarW - this.loadW;
-    this.chargeW = spare > 0 ? Math.min(spare, most) * POWER.chargeEfficiency : spare;
-    this.battery = clamp(this.battery + (this.chargeW * sim) / 3600, 0, POWER.batteryWh);
+    this.loadW = this.on ? takes(up()) + (guard.ringing ? POWER.buzzerW : 0) : 0;
+    const room = clamp((1 - this.battery / POWER.batteryWh) / 0.1, 0, 1), most = POWER.maxChargeC * POWER.batteryWh * room, real = Math.min(dt, sim);
+    const flow = (load) => { const spare = this.solarW - load; return spare > 0 ? Math.min(spare, most) * POWER.chargeEfficiency : spare; };
+    this.chargeW = flow(this.loadW);
+    this.battery = clamp(this.battery + (this.chargeW * real + flow(this.on ? takes(kept) : 0) * (sim - real)) / 3600, 0, POWER.batteryWh);
   }
   /** A falling post flattens the crop under it. */
   #crush(crop) {

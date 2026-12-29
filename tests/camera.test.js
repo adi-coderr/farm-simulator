@@ -34,8 +34,16 @@ test('night vision: comes on in the dark after a few seconds, goes off by day, a
 });
 test('infrared lights for the OV2640: each pair reaches further, and 6 are the fewest that show the whole reach of the motion sensor clearly, also at the edge of the picture', () => {
   const edge = ov.across / 2, reach = [2, 4, 6, 8].map((n) => lit(n).reach(0, edge)); assert.ok(reach.every((d, i) => !i || d > reach[i - 1] + 0.5)); assert.ok(reach[1] < GUARD.pirRange && reach[2] >= GUARD.pirRange, `${reach}`); assert.equal(lit(0).reach(), 0);
-  const c = lit(6); near(c.reach(), 9.9, 0.3); assert.ok(c.reach(0, 0, 3) > 2 * c.reach(), 'outlines'); assert.ok(c.reach(0.065) < 0.5 * c.reach(), 'fog, 60 m visibility'); near(c.light(0, 5, 0, (28 * Math.PI) / 180), c.light(0, 5) / 2, 1e-9);
+  const c = lit(6); near(c.reach(), 9.9, 0.3); assert.ok(c.reach(0, 0, 3) > 2 * c.reach(), 'outlines'); assert.ok(c.reach(0.065) < 0.5 * c.reach(), 'fog, 60 m visibility'); near(c.beam((28 * Math.PI) / 180), c.beam() / 2, 1e-9);
   assert.ok(c.seeing(0, 7) > 0.8 && c.seeing(0, 7, 0, edge) > 0.8); assert.ok(c.seeing(0, 15) > c.seeing(0, 15, 0, edge)); assert.equal(lit(6, false).seeing(0, 3), 0, 'switched off'); assert.equal(lit(0).seeing(0, 3), 0);
+});
+test('night vision in fog: by day the AI sees nearly as well as without it, at dusk the lit fog hides more, at night most of all', () => {
+  const beta = 0.065, day = Math.exp(-beta * 6); for (const c of [lit(6), new Camera('ip4mp')]) { c.night = 'on'; c.step(0.1, 0); const left = [4e4, 50, 0].map((lux) => c.contrast(6, beta, lux)); near(left[0], day, 0.02, 'noon'); assert.ok(left[1] < 0.75 * day && left[1] > 1.3 * left[2] && left[2] < 0.3, `${left}`); }
+  assert.equal(lit(6, false).contrast(6, beta, 4e4), day); const f = lit(0); f.lamp = true; assert.ok(f.contrast(6, beta) < 0.2, 'its white flash light does the same'); near(f.contrast(6, beta, 4e4), day, 0.01);
+});
+test('infrared lights: small photos show less in the dark, to the AI as in the panel', () => {
+  const [s, m, l] = [0, 1, 3].map((size) => { const c = lit(4); c.size = size; return c; }); assert.ok(s.reach() < m.reach() - 1 && m.reach() < l.reach() - 1); assert.ok(s.seeing(0, 15) < m.seeing(0, 15) - 0.1 && m.seeing(0, 15) < l.seeing(0, 15) - 0.1);
+  for (const k of ['first', 'most']) assert.equal(ov.lights[k] % 2, 0, 'they stand in pairs');
 });
 test('infrared lights: need another lens and a higher gain, come on in the dark and go off by day', () => {
   const c = new Camera(); assert.ok(c.lights === 6 && c.bare); assert.equal(c.gain, 32); assert.ok(c.seeing(20, 3) > lit(0).seeing(20, 3) + 0.1, 'less dark at dusk'); c.step(3, 12); assert.equal(c.infrared, false); c.step(3, 8); assert.equal(c.infrared, true); c.step(3, 20); assert.equal(c.infrared, true, 'not to and fro at dawn'); c.step(3, 30); assert.equal(c.infrared, false);
@@ -43,6 +51,10 @@ test('infrared lights: need another lens and a higher gain, come on in the dark 
 });
 test('infrared lights: take 1.3 W each, but only while the board is awake in the dark', () => {
   const w = world({ hour: 23 }), load = () => { for (let i = 0; i < 80; i++) w.step(0.02); return w.bot.loadW; }; near(load(), POWER.sleepW, 1e-9); w.bot.camera.viewed = true; near(load(), ov.watts + 6 * 1.3, 1e-9); w.bot.camera.lights = 2; near(load(), ov.watts + 2 * 1.3, 1e-9); w.hour = 12; near(load(), ov.watts, 1e-9);
+});
+test('battery: a visit at night takes as much at every clock speed, and so does watching; a camera that is kept running follows the clock', () => {
+  const used = (speed, set) => { const w = world({ hour: 20 }), a = w.herd.add('cow'); if (set) { w.herd.list.length = 0; set(w); } w.timeScale = speed; w.step(0.02); const full = w.bot.battery; for (let i = 0; i < 6000; i++) w.step(0.01); return full - w.bot.battery; }; // Wh in one minute
+  const real = used(1), asleep = POWER.sleepW * 1; assert.ok(real > 0.05 && real < 0.16, `${real} Wh`); near(used(60), real + asleep, 0.03, 'one cow'); const seen = (w) => { w.bot.camera.viewed = true; }, kept = (w) => { w.cameraOn = true; }; near(used(60, seen), used(1, seen) + asleep, 0.01, 'watching'); near(used(60, kept), 60 * used(1, kept), 0.3, 'kept running'); assert.ok(used(60, kept) > 8.5); assert.equal(used(0), 0, 'paused');
 });
 test('insects: none in the cold, in wind or in rain, one every few seconds on a warm, still night', () => {
   assert.equal(insects(6, 0, 0), 0); assert.equal(insects(28, 7, 0), 0); assert.equal(insects(28, 0, 5), 0); assert.ok(insects(28, 1, 0) > 1 / 8 && insects(28, 1, 0) < 1 / 2);

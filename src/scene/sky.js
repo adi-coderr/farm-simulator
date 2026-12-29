@@ -126,18 +126,18 @@ export class Sky {
     this.cloud = pass(CLOUD, { tPuff: v(t), tAir: v(this.air.texture), uSunDir: v(V()), uSunCol: v(V()), uDrift: v(V()), uCover: v(0), uEdge: v(1), uHaze: v(this.haze), uSlab: v(new THREE.Vector2(1300, 2500)) });
 
     const look = (this.look = { tAir: v(this.air.texture), tCloudA: v(null), tCloudB: v(null), uMix: v(0), uLit: v(new THREE.Vector2(1, 1)), uGain: v(1), uTau: v(0), uGround: v(0), uNight: v(0), uSunDir: v((this.lamp = V())), uFogCol: v(V()) });
-    this.map = pass(MAP, { ...look, uEven: v(0) }); this.horizon = target(256, 128, { wrapS: THREE.RepeatWrapping }); this.small = target(48, 32, { type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }); this.even = target(1024, 512, { wrapS: THREE.RepeatWrapping });
+    this.map = pass(MAP, { ...look, uEven: v(0) }); this.horizon = target(256, 128, { wrapS: THREE.RepeatWrapping }); const fine32 = renderer.extensions.has('EXT_color_buffer_float'); this.small = target(48, 32, { type: fine32 ? THREE.FloatType : THREE.HalfFloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }); this.even = target(1024, 512, { wrapS: THREE.RepeatWrapping });
     this.even.texture.mapping = THREE.EquirectangularReflectionMapping; U.uHorizon.value = this.horizon.texture; this.gain = null; this.busy = false; this.sh = U.uSH.value.map(V);
     this.disc = v(V()); const dome = (this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...look, uLens: U.uLens, uBare: U.uBare, uDisc: this.disc, uFrom: v((this.from = V())), uSize: v(new THREE.Vector2(this.W, this.H)) }, fragmentShader: DOME,
       vertexShader: `varying vec3 vDir; ${LENS} void main(){ vDir = position; gl_Position = seen( mat4( mat3( viewMatrix ) ) * vec4( position, 1.0 ) ).xyww; }` }))); dome.frustumCulled = false; dome.renderOrder = 5; scene.add(dome);
 
     const sun = (this.light = new SunLight('#fff', 1)); sun.castShadow = true; sun.shadow.mapSize.set(fine ? 2048 : 1024, fine ? 2048 : 1024); sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.016; sun.shadow.radius = 1.4; sun.shadow.camera.far = 42; sun.shadow.camera.layers.set(SHADE); CASCADES[0] = sun.shadow.getCamera(0); CASCADES[1] = sun.shadow.getCamera(1); scene.add(sun);
-    this.pmrem = new THREE.PMREMGenerator(renderer); this.env = null; this.envAt = -1e9; this.buffer = new Float32Array(48 * 32 * 4);
+    this.pmrem = new THREE.PMREMGenerator(renderer); this.env = null; this.envAt = -1e9; this.buffer = new (fine32 ? Float32Array : Uint16Array)(48 * 32 * 4); // some phones cannot draw with 32 bits a number; 16 are enough here
   }
 
   /** Total light and its shape over all directions, from the small map. */
   #measure(px) {
-    const W = 48, H = 32, s = Array.from({ length: 9 }, () => [0, 0, 0]); let E = 0;
+    if (px instanceof Uint16Array) px = Float32Array.from(px, (q) => THREE.DataUtils.fromHalfFloat(q)); const W = 48, H = 32, s = Array.from({ length: 9 }, () => [0, 0, 0]); let E = 0;
     for (let j = 0; j < H; j++) {
       const e = ((j + 0.5) / H) * 2 - 1, el = e * Math.abs(e) * 1.5708, y = Math.sin(el), c = Math.cos(el), dw = (6.2832 / W) * c * Math.abs(e) * 2 * 1.5708 * (2 / H);
       for (let i = 0; i < W; i++) {

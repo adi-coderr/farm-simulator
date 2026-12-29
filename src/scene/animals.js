@@ -74,7 +74,7 @@ function coat(model, tex, fur) {
         occlusion = vInfo.y * mix( 0.72, 1.0, smoothstep( 0.0, 0.25, vRest.y ) ); diffuseColor.rgb *= 1.0 - 0.42 * uRain * hairy;
       }`],
       ['roughnessmap_fragment', 'roughnessFactor = mix( mix( roughnessFactor, 0.12, vInfo.z ), 0.42, uRain * 0.7 * ( 1.0 - vInfo.z ) ); shine *= mix( 0.45, 1.0, max( vInfo.z, uRain ) );'],
-      ['opaque_fragment', 'if ( uLamp.w > 0.0 && vInfo.z > 0.9 ) { float far = length( vViewPosition ); outgoingLight += uLamp.rgb * uShine / ( far * far ) * smoothstep( 0.5, 0.9, dot( normal, vViewPosition / far ) ); } // eyes that see well at night throw light straight back', 'before'],
+      ['opaque_fragment', 'if ( uLamp.w > 0.0 && vInfo.z > 0.9 ) { float far = length( vViewPosition ); outgoingLight += uLamp.rgb * uShine * pow( max( - dot( vViewPosition / far, uLampWay ), 0.0 ), uLamp.w ) / ( far * far ) * smoothstep( 0.5, 0.9, dot( normal, vViewPosition / far ) ); } // eyes that see well at night throw light straight back', 'before'],
       ['lights_physical_fragment', 'material.specularColor *= shine; material.specularColorBlended *= shine; material.specularF90 *= shine;'],
       ['normal_fragment_maps', pattern === 2 ? 'normal = normalize( normal + vec3( - crease, 0.0 ) );' : /* glsl */`{ vec3 a = dFdx( - vViewPosition ), b = dFdy( - vViewPosition ), r = cross( b, normal ), q = cross( normal, a ); float k = dot( a, r ), h = tuft * 0.0034 * smoothstep( 0.0, 0.004, vInfo.x ); vec3 m = abs( k ) * normal - sign( k ) * ( dFdx( h ) * r + dFdy( h ) * q ); float l = dot( m, m ); if ( l > 1e-24 && l < 1e12 ) normal = m * inversesqrt( l ); }`]],
   });
