@@ -37,8 +37,8 @@ Click the camera on a Fertobot, or **Camera** beside it, to see its live picture
 | Picture | 640 × 480 as in the sketch, up to 1600 × 1200 | 2560 × 1440, or smaller |
 | Sees | 54° wide | 90° wide |
 | Sends | Single JPEG pictures, about 10 a second (30 at 320 × 240, 2 at 1600 × 1200) | H.264 video, 20 pictures a second, up to 4 Mbit/s |
-| At night | Black pictures; with its flash light about 1 m | Black and white by infrared light, up to about 30 m |
-| Power | 1.3 W while the board is awake | 2.2 W all the time, 4.7 W with infrared |
+| At night | Black and white with 6 infrared lights beside it, clear to about 10 m. Without them black pictures; with its flash light about 1 m | Black and white by its own infrared light, clear to about 17 m, outlines to 30 m and more |
+| Power | 1.3 W while the board is awake, 9.1 W with 6 infrared lights on | 2.2 W all the time, 4.7 W with infrared |
 
 You see the simulated farm through that camera; it does not connect to a real one. The picture is made step by step as in the camera: the lens bends lines, each pixel counts light and adds noise, exposure and colours need a moment to settle, animals that move and leaves in the wind are blurred in the dark, and JPEG or H.264 compression takes away fine detail. Rain leaves drops on the glass, insects fly through the infrared light on warm nights, wind shakes the post, and weak Wi-Fi slows the pictures down.
 
@@ -62,10 +62,37 @@ Scroll or pinch to zoom in, drag to move. **Save a photo** saves the picture in 
 
 What the camera means for the Fertobot:
 
-- The OV2640 may only double its gain, because Espressif's driver starts with that limit and the sketch does not change it. So its pictures turn dark at dusk instead of noisy. `set_gainceiling` in the sketch raises the limit.
+- Without infrared lights the OV2640 may only double its gain, because Espressif's driver starts with that limit and the sketch does not change it. So its pictures turn dark at dusk instead of noisy. With the lights the simulator uses a limit of 32×, which `set_gainceiling` sets in the sketch.
+- With 6 infrared lights on, a full battery lasts 4 hours. They are on only while the board is awake in the dark, and one minute of light takes 0.4% of the battery.
 - The IP camera takes more than the battery holds for a whole night: a full battery is empty between 1 and 3 at night, and the Fertobot stays off until the sun has charged it again.
 - The AI gets every photo 640 pixels wide (`--imgsz` in `serve.py`). The IP camera sees more of the field, but animals are smaller in that photo.
 - While you watch the OV2640, the board stays awake, as with `CAMERA_ONLY_ON_MOTION 0` in the sketch. With the sketch's own setting, new pictures come only after the motion sensor feels something.
+
+### Infrared lights for the OV2640
+
+Press **+** or **−** next to **Infrared lights** to put 0 to 8 of them beside the lens, in pairs. When the board is awake in the dark they come on by themselves, and the picture changes to black and white. **Night vision** switches them on or off by hand.
+
+Each one is a Vishay VSMA1085250, an 850 nm LED with a narrow beam (±28°), at 0.35 A:
+
+| Lights | Clear in the middle of the picture | Clear at its edges | Power with the camera |
+| --- | --- | --- | --- |
+| 2 | 6 m | 4 m | 3.9 W |
+| 4 | 8 m | 6 m | 6.5 W |
+| **6** | **10 m** | **7 m** | **9.1 W** |
+| 8 | 11 m | 8 m | 11.7 W |
+
+6 is the best number for the Fertobot: the fewest that show an animal clearly in the whole picture as far as the motion sensor reaches (7 m). Clear means that the light is 10 times as strong as its noise, in clean air. Fog and rain shorten the distance.
+
+These distances are calculated, not measured. The light of the LED comes from its data sheet. How well the OV2640 sees infrared is an estimate from another sensor with pixels of the same size (MT9P031). So test one Fertobot with these parts before you buy many:
+
+- **Camera:** the OV2640 without infrared filter, sold as "850 nm", "NoIR" or "night vision". The normal OV2640 blocks this light. By day the colours of the unfiltered one turn pinkish, in the simulator too.
+- **Lights:** 3 LEDs on each side of the lens, level with its front, on aluminium circuit boards that carry their heat away.
+- **Current:** 0.35 A for each LED from its own constant-current driver (such as the AMC7135, for 2.7 to 6 V), taken straight from the 3.7 V battery. All 6 take 2.1 A.
+- **Switch:** a pin of the ESP32 cannot carry that current, so let it switch a MOSFET. GPIO15 is free if you use no SD card. A 10 kΩ resistor from the gate to ground keeps the lights off while the board starts; the board's start-up messages then do not appear.
+- **Sketch:** `set_gainceiling(s, GAINCEILING_32X)` and, at night, `set_special_effect(s, 2)` for black and white. Hold GPIO15 low in deep sleep, as the sketch does with the flash light on GPIO4.
+- **Eyes:** do not look into the lights from less than 20 cm. You see only a faint red glow, but they are strong.
+
+LEDs of 940 nm have no red glow, but the sensor sees only about 40% as much of their light, so you would need more than twice as many.
 
 ## Animals
 
@@ -120,8 +147,8 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
 | Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
-| Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
-| Camera picture | Lens, motion blur, coloured pixels, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, sharpening, JPEG or H.264 with the rule by which the x264 encoder skips what has hardly changed | `scene/footage.js` |
+| Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance and beside the middle of its beam, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
+| Camera picture | Lens, motion blur, coloured pixels, infrared daylight where there is no filter, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, sharpening, JPEG or H.264 with the rule by which the x264 encoder skips what has hardly changed | `scene/footage.js` |
 
 ## Simplifications
 
@@ -134,5 +161,6 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - Fog and wind are set separately, so you can choose pairs that rarely happen outdoors, such as dense fog in a gale.
 - The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
 - A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.
+- Animals do not notice the infrared lights. Real ones may see their faint red glow.
 - How often insects fly past the camera at night is an estimate. Dust and spider webs on the lens are left out.
 - Wind, rain, animals and falling stay in real time when the clock is sped up.

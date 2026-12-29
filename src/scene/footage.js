@@ -48,7 +48,7 @@ const RAW = /* glsl */`
   const vec3 Y = vec3( 0.299, 0.587, 0.114 );`;
 const LUMA = /* glsl */`${RAW}
   void main() {
-    ivec2 p = ivec2( gl_FragCoord.xy ), o = p & 1, X = ivec2( 1, 0 ), V = ivec2( 0, 1 ); float c = s( p ); if ( uMono > 0.5 ) { color = vec4( tone( vec3( c ) ).r ); return; } if ( uWide > 0 ) { color = vec4( dot( tone( uColour * plain( p, 1 ) ), Y ) ); return; }
+    ivec2 p = ivec2( gl_FragCoord.xy ), o = p & 1, X = ivec2( 1, 0 ), V = ivec2( 0, 1 ); float c = s( p ); if ( uWide > 0 ) { color = vec4( dot( tone( uColour * plain( p, 1 ) ), Y ) ); return; } if ( uMono > 0.5 ) { color = vec4( tone( vec3( c ) ).r ); return; }
     float h = s( p - X ) + s( p + X ), u = s( p - V ) + s( p + V ), d = s( p - X - V ) + s( p + X - V ) + s( p - X + V ) + s( p + X + V ), hh = s( p - 2 * X ) + s( p + 2 * X ), uu = s( p - 2 * V ) + s( p + 2 * V ); vec3 rgb; // Malvar, He and Cutler (2004)
     if ( o.x != o.y ) { float a = h * 0.5 + ( 5.0 * c - d - hh + 0.5 * uu ) * 0.125, b = u * 0.5 + ( 5.0 * c - d - uu + 0.5 * hh ) * 0.125; rgb = o.y == 0 ? vec3( a, c, b ) : vec3( b, c, a ); }
     else { float g = ( h + u ) * 0.25 + ( c - ( hh + uu ) * 0.25 ) * 0.5, x = d * 0.25 + ( c - ( hh + uu ) * 0.25 ) * 0.75; rgb = o.x == 0 ? vec3( c, g, x ) : vec3( x, g, c ); }
@@ -174,15 +174,17 @@ const rows = (m) => new THREE.Matrix3().fromArray(m); // read by row in the shad
  * (sharpness, noise, colour towards the corners, compression), the rest set by eye to look like them. The OV2640's curve and
  * daylight colours are the ones in Espressif's driver. blur: softness of the lens in pixels, at this share of the largest size
  * (the IP camera's largest picture is soft enough already, because the scene is drawn a little smaller for it); even: red lost
- * and blue gained in the corners; steep: slope of the tone curve in the dark; wide: for a simple chip, pixels to each side that
- * its colours are averaged over.
+ * and blue gained in the corners, which the infrared filter causes; steep: slope of the tone curve in the dark; wide: for a simple chip, pixels to each side that
+ * its colours are averaged over; bare: without its infrared filter, how much infrared daylight adds to each colour of something
+ * white, from the sensitivity of a sensor with the same pixels (MT9P031); far: how much softer the lens is in infrared, which it
+ * bends less than visible light (est.).
  */
 const LOOK = {
   ov2640: (() => { const leak = [0.76, 0.21, 0.03, 0.2, 0.65, 0.15, 0.04, 0.31, 0.65]; return {
-    tint: [65 / 94, 1, 65 / 84], leak, colour: mixed(leak, 0.8, 0.92), grey: 0.72, veil: 0.09, fringe: 0.0016, blur: (k) => 0.35 + 0.2 * k, edge: 0.2, fall: 0.15, even: [0.38, 0.07], black: 0.0156, lift: 0, steep: 3.6, soft: 0, wide: 2, keep: 0.72, sharp: 1.3, settle: 0.32, near: 0.2,
+    tint: [65 / 94, 1, 65 / 84], leak, colour: mixed(leak, 0.8, 0.92), grey: 0.72, veil: 0.09, fringe: 0.0016, blur: (k) => 0.35 + 0.2 * k, edge: 0.2, fall: 0.15, even: [0.38, 0.07], black: 0.0156, lift: 0, steep: 3.6, soft: 0, wide: 2, keep: 0.72, sharp: 1.3, settle: 0.32, near: 0.2, bare: [2.05, 0.22, 0.83], far: 1.6,
     tone: () => curve(line([0, 4, 8, 16, 32, 40, 48, 56, 64, 72, 80, 96, 112, 144, 176, 208, 256].map((x) => x / 256), [0, 14, 26, 49, 90, 105, 117, 126, 136, 143, 150, 163, 175, 196, 215, 232, 255].map((y) => y / 255))) }; })(),
   ip4mp: (() => { const leak = [0.8, 0.17, 0.03, 0.14, 0.74, 0.12, 0.03, 0.22, 0.75]; return {
-    tint: [0.6, 1, 0.65], leak, colour: mixed(leak, 1, 1.06), grey: 0.28, veil: 0.028, fringe: 0.0005, blur: (k) => (k < 1 ? 0.3 : 0), edge: 0.2, fall: 0.24, even: [0, 0], black: 0.0156, lift: 0.3, steep: 16, soft: 1, wide: 0, keep: 0.3, sharp: 1.15, settle: 0.45, near: 0.12,
+    tint: [0.6, 1, 0.65], leak, colour: mixed(leak, 1, 1.06), grey: 0.28, veil: 0.028, fringe: 0.0005, blur: (k) => (k < 1 ? 0.3 : 0), edge: 0.2, fall: 0.24, even: [0, 0], black: 0.0156, lift: 0.3, steep: 16, soft: 1, wide: 0, keep: 0.3, sharp: 1.15, settle: 0.45, near: 0.12, far: 1,
     tone: () => curve((x) => { const y = x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055; return y + 0.1 * y * (1 - y) * (2 * y - 1); }) }; })(),
 };
 
@@ -289,20 +291,20 @@ export class Footage {
   take(scene) {
     const { r, picture, world, sky, eye, camera, p, t, raw } = this, { is } = camera, l = LOOK[camera.kind], { lens } = is, { w, h } = camera.picture, nits = Math.max(sky.nits, 1e-9), full = camera.picture.join, set = (u, o) => { for (const k in o) u[k].value = o[k]; };
     // Light: what one unit of the drawn scene leaves in a pixel
-    const unit = electrons(is, nits, 1) * full, well = is.well * full, longest = camera.longest, blind = !r.extensions.has('EXT_color_buffer_float'); if (!this.X || blind) { const { t, gain } = expose(is, nits * Math.max(sky.grey, 1e-9) + 0.0026 * camera.candela, longest); this.X = clamp(t * gain * (blind || is.always ? 1 : 2.2), is.shortest, longest * is.gain); } // 0.0026: how bright a lit field is for each candela of its lamp. The first pictures after a start are too bright and green
+    const unit = electrons(is, nits, 1) * full, well = is.well * full, longest = camera.longest, blind = !r.extensions.has('EXT_color_buffer_float'); if (!this.X || blind) { const { t, gain } = expose(is, nits * Math.max(sky.grey, 1e-9) + 0.0026 * camera.candela, longest, camera.gain); this.X = clamp(t * gain * (blind || is.always ? 1 : 2.2), is.shortest, longest * camera.gain); } // 0.0026: how bright a lit field is for each candela of its lamp. The first pictures after a start are too bright and green
     if (blind) this.white = l.tint.map((a) => 1 / a); // this computer cannot measure the picture, so the camera keeps to daylight colours
-    const T = clamp(this.X, is.shortest, longest), gain = clamp(this.X / T, 1, is.gain), lit = unit * T, mono = camera.infrared ? 1 : 0; this.exposed = T; this.gain = gain;
-    const lamp = camera.candela / nits, haze = lamp * world.beta * FOG_BACK; this.used = { lit, gain, well, mono, glow: haze * Math.exp(-2 * world.beta * FOG_NEAR) / FOG_NEAR }; U.uLens.value.set(2 * lens.f, 2 * lens.f * is.aspect, lens.a, lens.b); U.uLamp.value.set(lamp, lamp, lamp * (mono ? 1 : 0.92), lamp > 0 ? (mono ? 2.2 : 1) : 0); U.uLampAt.value.set(mono ? 0.022 : 0.012, mono ? -0.004 : -0.024, 0); U.uLampWay.value.set(0, 0, -1); U.uGrey.value = mono ? 0.55 + 0.45 * sky.dark : 0; U.uClip.value = Math.min(6e4, (40 * well) / (lit * gain));
-    picture.size(...this.scene, 1); picture.light(scene, eye, (30 * well) / (lit * gain)); const moves = this.#moves(Math.min(1, T / Math.max(this.gone, 1e-3)), T); U.uLens.value.set(0, 0, 0, 0); U.uLamp.value.w = 0; U.uGrey.value = 0;
-    const s = p.sensor.uniforms, { chain } = picture, deep = chain.at(-1).texture; set(s, { tScene: picture.scene.texture, tAO: picture.a.texture, tGlare: chain[0].texture, tSoft: chain[Math.min(1, chain.length - 1)].texture, uSeed: (this.seed = (this.seed + 1) % 65521), uLight: lit, uWell: well, uRead: reading(is, gain) * Math.sqrt(full), uGain: gain, uAO: sky.shade * (lamp ? 0.5 : 1), uBeta: world.beta, uVeil: l.veil, uFringe: l.fringe, uBlur: l.blur(w / is.wide), uEdge: l.edge, uFall: l.fall, uMoves: moves, tMove: t.move.texture, tMost: t.most.texture, uBugs: this.bugs.length, uMono: mono, uBlack: l.black, uAspect: is.aspect, uHaze: haze, uDrops: this.drops.length });
-    s.uPx.value.set(1 / w, 1 / h); s.uTint.value.set(...l.tint); s.uLeak.value.copy(rows(l.leak)); s.uEven.value.set(...l.even); s.uShake.value.copy(this.turn).multiplyScalar(T / this.read);
+    const T = clamp(this.X, is.shortest, longest), gain = clamp(this.X / T, 1, camera.gain), lit = unit * T, mono = camera.infrared ? 1 : 0; this.exposed = T; this.gain = gain;
+    const lamp = camera.candela / nits, haze = lamp * world.beta * FOG_BACK; this.used = { lit, gain, well, mono, glow: haze * Math.exp(-2 * world.beta * FOG_NEAR) / FOG_NEAR }; U.uLens.value.set(2 * lens.f, 2 * lens.f * is.aspect, lens.a, lens.b); U.uLamp.value.set(lamp, lamp, lamp * (mono ? 1 : 0.92), lamp > 0 ? (mono ? is.lights.beam : 1) : 0); if (!mono) U.uLampAt.value.set(0.012, -0.024, 0); else U.uLampAt.value.set(is.always ? 0.022 : 0, is.always ? -0.004 : 0, 0); /* the lights beside the OV2640 stand on both sides of its lens */ U.uLampWay.value.set(0, 0, -1); U.uGrey.value = mono ? 0.55 + 0.45 * sky.dark : 0; if (camera.bare && !mono) U.uBare.value.set(...l.bare); U.uClip.value = Math.min(6e4, (40 * well) / (lit * gain));
+    picture.size(...this.scene, 1); picture.light(scene, eye, (30 * well) / (lit * gain)); const moves = this.#moves(Math.min(1, T / Math.max(this.gone, 1e-3)), T); U.uLens.value.set(0, 0, 0, 0); U.uLamp.value.w = 0; U.uGrey.value = 0; U.uBare.value.setScalar(0);
+    const s = p.sensor.uniforms, { chain } = picture, deep = chain.at(-1).texture; set(s, { tScene: picture.scene.texture, tAO: picture.a.texture, tGlare: chain[0].texture, tSoft: chain[Math.min(1, chain.length - 1)].texture, uSeed: (this.seed = (this.seed + 1) % 65521), uLight: lit, uWell: well, uRead: reading(is, gain) * Math.sqrt(full), uGain: gain, uAO: sky.shade * (lamp ? 0.5 : 1), uBeta: world.beta, uVeil: l.veil, uFringe: l.fringe, uBlur: l.blur(w / is.wide) * (mono ? l.far : 1), uEdge: l.edge, uFall: l.fall, uMoves: moves, tMove: t.move.texture, tMost: t.most.texture, uBugs: this.bugs.length, uMono: mono, uBlack: l.black, uAspect: is.aspect, uHaze: haze, uDrops: this.drops.length });
+    s.uPx.value.set(1 / w, 1 / h); s.uTint.value.set(...l.tint); s.uLeak.value.copy(rows(l.leak)); if (camera.bare) s.uEven.value.set(0, 0); else s.uEven.value.set(...l.even); s.uShake.value.copy(this.turn).multiplyScalar(T / this.read);
     this.bugs.forEach((b, i) => { const at = (q) => this.where((b.x + Math.cos(b.way) * b.v * q) / b.d, (b.y + Math.sin(b.way) * b.v * q) / b.d).map((c) => 0.5 + 0.5 * c), a = at(-T / 2), z = at(T / 2), wide = ((b.size + 0.0007) / b.d) * lens.f, long = Math.hypot(z[0] - a[0], (z[1] - a[1]) / is.aspect); s.uBug.value[2 * i].set(a[0], a[1], z[0] - a[0], z[1] - a[1]); s.uBug.value[2 * i + 1].set(wide, ((0.025 * lamp) / b.d ** 2) * Math.min(1, (2 * wide) / (long + wide)), b.beat * T, b.turn); });
     this.drops.forEach((d, i) => s.uDrop.value[i].set(d.x, d.y, d.r, d.a)); p.sensor.draw(r, t.raw);
 
     // The camera's processing
     const [shot, floor] = this.#noise(gain, well, mono), change = camera.kind === 'ip4mp' && this.age % (2 * camera.picture.fps) ? 1 : 0; if (this.osd.uText.value) this.#write();
     set(raw, { tRaw: t.raw.texture, tSoft: deep, uMono: mono, uLift: l.lift * (mono ? 0.4 : 1), uLevel: (lit / well) * gain }); raw.uWhite.value.set(...this.white); p.luma.draw(r, t.y); p.chroma.draw(r, t.c);
-    const q = p.polish.uniforms, sharp = l.sharp / (1 + 0.1 * (gain - 1)), last = is.always ? 1 + sharp : 1; set(q, { tIn: t.y.texture, tWas: t.y3.texture, uSharp: is.always ? 0 : sharp, uKeep: l.keep / (1 + 0.25 * (gain - 1)) / last, uGood: is.always ? 1 : 0, uFresh: is.always && this.age ? 0 : 1 }); q.uNoise.value.set(shot, floor, l.steep); q.uPx.value.set(1 / w, 1 / h); if (!q.uFresh.value) { p.stir.draw(r, t.stir); q.tStir.value = t.stir.texture; } p.polish.draw(r, t.y2);
+    const q = p.polish.uniforms, sharp = l.sharp / (1 + 0.1 * (gain - 1)), last = is.always ? 1 + sharp : 1; set(q, { tIn: t.y.texture, tWas: t.y3.texture, uSharp: is.always ? 0 : sharp, uKeep: l.keep / (1 + (is.always ? 0.25 : 0.02) * (gain - 1)) / last, uGood: is.always ? 1 : 0, uFresh: is.always && this.age ? 0 : 1 }); q.uNoise.value.set(shot, floor, l.steep); q.uPx.value.set(1 / w, 1 / h); if (!q.uFresh.value) { p.stir.draw(r, t.stir); q.tStir.value = t.stir.texture; } p.polish.draw(r, t.y2);
     if (is.always) { set(p.crisp.uniforms, { tIn: t.y2.texture, uSharp: sharp }); p.crisp.uniforms.uPx.value.set(1 / w, 1 / h); p.crisp.draw(r, t.y); }
 
     // Compression, first brightness, then colour. The bits are fitted to real encoders (Chrome's JPEG, x264): so many for each wave, for each doubling of its size, for each empty wave before it, and for a block with and without content. H.264 also follows what moves, which makes changes cheaper
@@ -319,7 +321,7 @@ export class Footage {
     const { used, key } = this, at = performance.now(); r.readRenderTargetPixelsAsync(t.stats, 0, 0, ...CELLS, this.buffer).then((px) => { if (key === this.key && this.t) this.#settle(px, used, l, w, h, change, at); }).catch(() => {}).finally(() => { if (key === this.key) this.busy = false; });
   }
   /** Noise to expect after the missing colours are filled in: what grows with the light, and what is always there (as shares of full brightness, squared). */
-  #noise(gain, well, mono) { const { is } = this.camera, left = mono ? 1 : is.always ? 0.3 : 0.15; return [(left * gain) / well, (left * reading(is, gain) ** 2 * (well / is.well) * gain ** 2) / well ** 2]; }
+  #noise(gain, well, mono) { const { is } = this.camera, left = !is.always ? 0.15 : mono ? 1 : 0.3; return [(left * gain) / well, (left * reading(is, gain) ** 2 * (well / is.well) * gain ** 2) / well ** 2]; }
 
   /** What the camera makes of its last picture: brightness, white balance, and how coarse the compression has to be. */
   #settle(px, { lit, gain, well, mono, glow }, l, w, h, change, at) {
@@ -329,7 +331,7 @@ export class Footage {
       const v3 = [0, 1, 2].map((a) => Math.min(1, fall * k * (mono ? px[o] * 0.35 + px[o + 1] * 0.4 + px[o + 2] * 0.25 : (px[o] * l.leak[a * 3] + px[o + 1] * l.leak[a * 3 + 1] + px[o + 2] * l.leak[a * 3 + 2]) * l.tint[a]))); sum += m * (v3[0] + 2 * v3[1] + v3[2]) * 0.25; weight += m; if (Math.max(...v3) < 0.92) { for (let a = 0; a < 3; a++) c[a] += v3[a]; n++; }
     }
     const now = at / 1000, dt = this.at || !is.always ? clamp(now - (this.at ?? now - 0.05), 0.01, 0.3) : 9, ease = 1 - Math.exp(-dt / l.settle), mean = Math.max(sum / weight, 1e-5), miss = is.aim / mean; this.at = now; if (!Number.isFinite(mean)) return;
-    if (Math.abs(Math.log(miss)) > (is.always ? 0.03 : 0.07)) this.X = clamp(this.X * clamp(miss, 0.12, 8) ** ease, is.shortest, this.camera.longest * is.gain);
+    if (Math.abs(Math.log(miss)) > (is.always ? 0.03 : 0.07)) this.X = clamp(this.X * clamp(miss, 0.12, 8) ** ease, is.shortest, this.camera.longest * this.camera.gain);
     if (!mono) { // pull the average colour of the picture towards grey; a field full of green turns it a little purple. In the dark an IP camera falls back to daylight; the OV2640 turns green
       const day = l.tint.map((a) => 1 / a), known = n > 20 && mean > 0.004 ? l.grey : 0, want = [0, 1, 2].map((a) => day[a] + (clamp(c[1] / Math.max(c[a], 1e-6), 0.6, 3.2) - day[a]) * known).map((q) => q + (1 - q) * (is.always ? 0 : clamp(1.2 - 40 * mean, 0, 1))), low = Math.min(...want); this.white = this.white.map((a, i) => a + (want[i] / low - a) * (1 - Math.exp(-dt / (l.settle * 1.6))));
     }

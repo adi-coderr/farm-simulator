@@ -69,10 +69,10 @@ export class Guard {
     this.photos++; this.checked++; this.beside = false; // beside: an animal is close, but outside the picture
     const now = [], t = this.t;
     for (const a of world.herd.list) {
-      const d = a.distanceTo(spot.x, spot.z), part = inPicture(a, spot, camera.is.across); if (d > 40 || post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; }
+      const d = a.distanceTo(spot.x, spot.z), part = inPicture(a, spot, camera.is.across); if (d > 40 || post.lean > 0.35) continue; if (!part) { this.beside ||= d < K.pirRange; continue; } const off = Math.min(Math.abs(wrap(a.bearing(spot) - spot.yaw)), camera.is.across / 2); // its lamp is weaker beside the middle
       // The answer differs from animal to animal, slowly with how it stands, and again in every photo
       let q = this.views.get(a); if (!q) this.views.set(a, (q = { look: bell(this.rnd), sure: 0 })); q.look = 0.975 * q.look + 0.22 * bell(this.rnd);
-      const mean = confidence(a, d, camera.contrast(d, world.beta), camera.seeing(world.lux, d, world.beta), camera.detail, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (q.look + bell(this.rnd)), 0, 0.97);
+      const mean = confidence(a, d, camera.contrast(d, world.beta), camera.seeing(world.lux, d, world.beta, off), camera.detail, part), c = clamp(mean + a.sp.swing * Math.min(1, mean / 0.35) * (q.look + bell(this.rnd)), 0, 0.97);
       if (c >= 0.25) { q.sure = q.sure ? q.sure + (c - q.sure) * 0.15 : c; now.push({ id: a.id, name: a.sp.seenAs, sure: c, steady: q.sure, t }); }
     }
     now.sort((a, b) => b.sure - a.sure); const best = now[0], hit = Boolean(best && best.sure >= K.minConfidence);

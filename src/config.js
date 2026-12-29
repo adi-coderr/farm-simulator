@@ -41,6 +41,8 @@ export const GUARD = {
  * lens: a point t radians off the middle lands f t (1 + a t^2 + b t^4) picture widths from it; F is the f-number.
  * sense: electrons one pixel collects from 1 lux in 1 second. well: electrons it can hold. read: noise added when it is read.
  * join: pixels that work as one in smaller pictures, which makes them less noisy.
+ * lights: infrared lights of 850 nm. Each sends `each` W/sr to the middle, half of that `half` degrees beside it, and takes `watts` from the
+ * battery. They come on below nightLux and go off above dayLux, once it has been so for holdS seconds.
  */
 export const CAMERAS = {
   ov2640: {
@@ -49,14 +51,17 @@ export const CAMERAS = {
     sense: 8000, well: 12000, read: 5, adc: 37.6, shortest: 1 / 16800, gain: 2, aim: 0.23, coarse: 0.0028, // noise of a pixel (est.) and of the converter behind it, in electrons; the gain limit (esp_camera.c) and brightness that the driver sets; differences that JPEG rounds away in the dark, as a share of full brightness
     watts: 1.3, always: false, bootS: 2.5,             // board, camera and Wi-Fi, about 260 mA at 5 V (est.)
     lampCd: 20, lampW: 0.65, mbps: 6.5,    // flash light on the board: 0.13 A at 5 V, its brightness (est.; a user measured 25,600 lux at 3 cm, which is 23 cd); best Wi-Fi speed of an ESP32 (est.)
+    // Lights to put beside it, in pairs: typical values of the LED's data sheet at 0.35 A, which comes straight from the 3.7 V battery. They need the OV2640 without
+    // infrared filter, and set_gainceiling in the sketch for the higher gain limit: 16 leaves an animal 7 m away dark, 64 burns out what is near. When they come on and go off (est.)
+    lights: { name: 'Vishay VSMA1085250', first: 6, most: 8, each: 0.5, half: 28, watts: 1.3, nightLux: 10, dayLux: 25, holdS: 1, gain: 32 },
   },
   ip4mp: {
     name: '4 MP IP camera', aspect: 16 / 9, lens: { f: 0.6361, a: 0.0997, b: -0.159, F: 2 }, // 2.8 mm: 90 degrees across, 50 tall, 107 corner to corner
     sizes: [{ w: 2560, h: 1440, fps: 20, kbps: 4096, join: 1 }, { w: 1920, h: 1080, fps: 20, kbps: 3072, join: 1.78 }, { w: 1280, h: 720, fps: 20, kbps: 2048, join: 4 }], first: 0,
     sense: 12000, well: 8000, read: 2, shortest: 1e-5, slowest: 1 / 25, gain: 64, aim: 0.2, coarse: 0.0005,
     watts: 2.2, always: true,              // 2 W at 12 V, plus what is lost in making 12 V from the battery
-    bootS: 35, infrared: 1, lampW: 2.5, nightLux: 2.5, dayLux: 6, holdS: 5, // seconds to start (est.); W/sr of 850 nm light, enough for the 30 m it promises (est.); when it changes to night vision and back (est.)
-    mbps: 40,
+    bootS: 35, mbps: 40,                   // seconds to start (est.)
+    lights: { first: 1, most: 1, each: 1, half: 43, watts: 2.5, nightLux: 2.5, dayLux: 6, holdS: 5 }, // built in, enough for the 30 m it promises (est.)
   },
 };
 

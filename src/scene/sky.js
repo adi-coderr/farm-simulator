@@ -3,7 +3,7 @@
 // model's figure in W/m2.
 import * as THREE from 'three';
 import { SunLight } from 'three/addons/lights/SunLight.js';
-import { LENS, SKY_UV, U, UNIT } from './shading.js';
+import { BARE, LENS, SKY_UV, U, UNIT } from './shading.js';
 import { pass, target } from './render.js';
 import { CASCADES, SHADE } from './plants.js';
 import { SOLAR_CONSTANT, twilight } from '../physics/sun.js';
@@ -93,13 +93,13 @@ const DOME = /* glsl */`
     vec2 p = q * uSize - 0.5, i = floor( p ), f = p - i, w0 = ( 1.0 - f ) * ( 1.0 - f ) * ( 1.0 - f ) / 6.0, w1 = ( 4.0 - 6.0 * f * f + 3.0 * f * f * f ) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3, a = w0 + w1, b = w2 + w3, x = ( i - 0.5 + w1 / a ) / uSize, y = ( i + 1.5 + w3 / b ) / uSize;
     return ( textureLod( t, x, 0.0 ) * a.x + textureLod( t, vec2( y.x, x.y ), 0.0 ) * b.x ) * a.y + ( textureLod( t, vec2( x.x, y.y ), 0.0 ) * a.x + textureLod( t, y, 0.0 ) * b.x ) * b.y;
   }
-  ${LOOK('soft')}
+  ${LOOK('soft')} ${BARE}
   float h( vec3 p ) { p = fract( p * 0.3183099 + 0.1 ); p *= 17.0; return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) ); }
   void main() {
     vec3 d = normalize( vDir ), c = look( d ); float open = d.y > 0.0 ? clouds( d ).a * exp( - uTau / max( d.y, 0.02 ) ) : 0.0, r = acos( clamp( dot( d, uSunDir ), -1.0, 1.0 ) ) / 0.004653;
     if ( r < 1.0 ) { float z = sqrt( 1.0 - r * r ), day = uFrom.x + uFrom.y + uFrom.z == 0.0 ? 0.4 + 0.6 * z : smoothstep( -0.02, 0.12, dot( ( d - uSunDir * dot( d, uSunDir ) ) / 0.004653 - uSunDir * z, uFrom ) ); c += uDisc * open * day * smoothstep( 1.0, 0.97, r ); } // the moon shows its lit side
     if ( uNight > 0.0 && open > 0.05 ) { vec3 q = d * 210.0, i = floor( q ), f = fract( q ) - 0.5; float s = h( i ); if ( s > 0.982 ) c += vec3( 0.85, 0.92, 1.0 ) * uNight * open * smoothstep( 0.24, 0.0, length( f - ( vec3( h( i + 3.0 ), h( i + 7.0 ), h( i + 11.0 ) ) - 0.5 ) * 0.5 ) ) * pow( ( s - 0.982 ) / 0.018, 5.0 ) * smoothstep( 0.0, 0.25, d.y ); }
-    gl_FragColor = vec4( c, 1.0 );
+    gl_FragColor = vec4( bare( c ), 1.0 );
   }`;
 
 // The colour of direct sunlight after crossing the air, worked out the same way on the processor
@@ -128,7 +128,7 @@ export class Sky {
     const look = (this.look = { tAir: v(this.air.texture), tCloudA: v(null), tCloudB: v(null), uMix: v(0), uLit: v(new THREE.Vector2(1, 1)), uGain: v(1), uTau: v(0), uGround: v(0), uNight: v(0), uSunDir: v((this.lamp = V())), uFogCol: v(V()) });
     this.map = pass(MAP, { ...look, uEven: v(0) }); this.horizon = target(256, 128, { wrapS: THREE.RepeatWrapping }); this.small = target(48, 32, { type: THREE.FloatType, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter }); this.even = target(1024, 512, { wrapS: THREE.RepeatWrapping });
     this.even.texture.mapping = THREE.EquirectangularReflectionMapping; U.uHorizon.value = this.horizon.texture; this.gain = null; this.busy = false; this.sh = U.uSH.value.map(V);
-    this.disc = v(V()); const dome = (this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...look, uLens: U.uLens, uDisc: this.disc, uFrom: v((this.from = V())), uSize: v(new THREE.Vector2(this.W, this.H)) }, fragmentShader: DOME,
+    this.disc = v(V()); const dome = (this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...look, uLens: U.uLens, uBare: U.uBare, uDisc: this.disc, uFrom: v((this.from = V())), uSize: v(new THREE.Vector2(this.W, this.H)) }, fragmentShader: DOME,
       vertexShader: `varying vec3 vDir; ${LENS} void main(){ vDir = position; gl_Position = seen( mat4( mat3( viewMatrix ) ) * vec4( position, 1.0 ) ).xyww; }` }))); dome.frustumCulled = false; dome.renderOrder = 5; scene.add(dome);
 
     const sun = (this.light = new SunLight('#fff', 1)); sun.castShadow = true; sun.shadow.mapSize.set(fine ? 2048 : 1024, fine ? 2048 : 1024); sun.shadow.bias = -0.00035; sun.shadow.normalBias = 0.016; sun.shadow.radius = 1.4; sun.shadow.camera.far = 42; sun.shadow.camera.layers.set(SHADE); CASCADES[0] = sun.shadow.getCamera(0); CASCADES[1] = sun.shadow.getCamera(1); scene.add(sun);

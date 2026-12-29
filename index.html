@@ -76,11 +76,12 @@
     </div>
     <button id="watch" class="plain">See its live picture</button>
     <label for="camSize" class="pick">Picture size <select id="camSize"></select></label>
+    <div id="lightsBox" class="pick count"><span id="lightsName">Infrared lights</span><div role="group" aria-labelledby="lightsName"><button id="lessLight" aria-label="Two fewer">−</button><output id="lights" aria-live="polite"></output><button id="moreLight" aria-label="Two more">+</button></div></div>
     <div id="nightBox" class="pick"><span id="nightName">Night vision</span><div class="seg" role="group" aria-labelledby="nightName"><button data-night="auto">Auto</button><button data-night="on">On</button><button data-night="off">Off</button></div></div>
     <label class="check" id="lampBox"><input type="checkbox" id="lamp"> Flash light</label>
     <label class="check"><input type="checkbox" id="finds" checked> Show what the AI finds</label>
     <label class="check" id="keepBox"><input type="checkbox" id="cameraOn"> Keep the camera running</label>
-    <dl><dt>View</dt><dd id="camView"></dd><dt>Shutter</dt><dd id="camShutter"></dd><dt>Gain</dt><dd id="camGain"></dd><dt>Data</dt><dd id="camData"></dd><dt>Wi-Fi</dt><dd id="camNet"></dd><dt>Power</dt><dd id="camPower"></dd></dl>
+    <dl><dt>View</dt><dd id="camView"></dd><dt>In the dark</dt><dd id="camDark"></dd><dt>Shutter</dt><dd id="camShutter"></dd><dt>Gain</dt><dd id="camGain"></dd><dt>Data</dt><dd id="camData"></dd><dt>Wi-Fi</dt><dd id="camNet"></dd><dt>Power</dt><dd id="camPower"></dd></dl>
     <p class="note" id="camNote"></p>
     <button id="photo" class="plain">Save a photo</button>
   </section>

@@ -48,6 +48,7 @@ function placeName({ x, z }) {
 function bindCamera(world, { watch, leave, refit, save, finds }) {
   const of = () => world.bot.camera, on = (sel, fn) => document.querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b.dataset)));
   on('[data-camera]', ({ camera }) => { if (of().kind === camera) return; of().fit(camera); if (of().is.always && matchMedia('(max-width:820px)').matches) of().size = of().is.sizes.length - 1; refit(); }); // a phone cannot show 4 million pixels
+  const light = (by) => { const c = of(), was = c.bare; c.lights = Math.min(c.is.lights.most, Math.max(0, c.lights + by)); set('lights', String(c.lights)); if (c.bare !== was) refit(); }; $('lessLight').addEventListener('click', () => light(-2)); $('moreLight').addEventListener('click', () => light(2)); // the first pair needs another lens
   on('[data-night]', ({ night }) => { of().night = night; }); $('camSize').addEventListener('change', (e) => { of().size = +e.target.value; refit(); }); $('lamp').addEventListener('change', (e) => { of().lamp = e.target.checked; });
   $('cameraOn').addEventListener('change', (e) => { world.cameraOn = e.target.checked; }); $('finds').addEventListener('change', (e) => finds(e.target.checked)); $('watch').addEventListener('click', () => ($('feed').hidden ? watch() : leave())); $('photo').addEventListener('click', save);
 }
@@ -187,7 +188,7 @@ export function readings(world, footage) {
   set('batteryNote', bot.loadW === 0 ? 'Empty, the Fertobot is off' : full && net >= 0 ? 'Full' : net >= 0 ? `Charging at ${net.toFixed(1)} W` : `Draining, ${left} left`);
 
   // An animal stands out until its contrast drops below about 5 percent
-  const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? 'Night vision is on' : see < 0.6 ? `Dim light, ${camera.is.gain < 10 ? 'dark' : 'noisy'} pictures` : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
+  const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? `Night vision is ${camera.running ? 'on' : 'ready'}` : see < 0.6 ? `Dim light, ${camera.gain < 10 ? 'dark' : 'noisy'} pictures` : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
   const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', `${sight}, ${Math.round(camera.contrast(10, world.beta) * 100)}% of contrast left at 10\u00a0m`); set('guard', about); cameraNow(world, footage);
   set('water', `${soil.pond > 0.0004 ? `Water stands ${(standing(soil.pond).deep * 100).toFixed(1)} cm deep in the furrows` : 'No water stands in the furrows'}. ${(soil.total.runoff * 1000).toFixed(0)} mm of rain has run off.`);
   botsNow(world); animalsNow(world);
@@ -196,11 +197,12 @@ export function readings(world, footage) {
 let shown = ''; // what the camera's controls were last set to
 /** The camera's controls, what it is doing, and the line under its picture. */
 function cameraNow(world, footage) {
-  const { bot } = world, { camera } = bot, { is, picture } = camera, live = Boolean(footage?.live), key = [camera.kind, camera.size, camera.night, camera.lamp].join();
+  const { bot } = world, { camera } = bot, { is, picture } = camera, live = Boolean(footage?.live), key = [camera.kind, camera.size, camera.lights, camera.night, camera.lamp].join(), clear = [0, is.across / 2].map((off) => camera.reach(world.beta, off));
   if (key !== shown) {
-    shown = key; press('[data-camera]', (b) => b.dataset.camera === camera.kind); press('[data-night]', (b) => b.dataset.night === camera.night); $('camSize').innerHTML = is.sizes.map((s, i) => `<option value="${i}"${i === camera.size ? ' selected' : ''}>${pixels(s)}</option>`).join(''); $('lamp').checked = camera.lamp; $('nightBox').hidden = !is.always; $('lampBox').hidden = $('keepBox').hidden = is.always;
-    set('camView', `${degrees(is.across)}° wide, ${degrees(is.tall)}° high`); set('camNote', is.always ? 'It runs day and night, so it uses far more power. After dark it changes to black and white and lights the field with infrared.' : 'It sleeps with the ESP32 board. It has no night vision, and its small flash light reaches only about 1 metre.');
+    shown = key; press('[data-camera]', (b) => b.dataset.camera === camera.kind); press('[data-night]', (b) => b.dataset.night === camera.night); $('camSize').innerHTML = is.sizes.map((s, i) => `<option value="${i}"${i === camera.size ? ' selected' : ''}>${pixels(s)}</option>`).join(''); $('lamp').checked = camera.lamp; $('nightBox').hidden = !camera.lights; $('lightsBox').hidden = $('lampBox').hidden = $('keepBox').hidden = is.always; $('lessLight').disabled = !camera.lights; $('moreLight').disabled = camera.lights >= is.lights.most;
+    set('camView', `${degrees(is.across)}° wide, ${degrees(is.tall)}° high`); set('camNote', is.always ? 'It runs day and night, so it uses far more power. After dark it changes to black and white and lights the field with infrared.' : camera.lights ? `It sleeps with the ESP32 board, and the lights are on only while it is awake in the dark. Each is one ${is.lights.name} LED at 0.35 A, and ${is.lights.first} are enough for the ${GUARD.pirRange}\u00a0m that the motion sensor reaches. They need the OV2640 without infrared filter, so by day its colours turn pinkish.` : 'It sleeps with the ESP32 board. Without infrared lights it has no night vision, and its small flash light reaches only about 1 metre.');
   }
+  set('lights', String(camera.lights)); set('camDark', camera.lights ? `Clear to ${metres(clear[0])}, edges ${metres(clear[1])}` : 'Black pictures');
   const net = wifi(bot.spot, is.mbps), { stats, exposed, gain, zoom } = footage ?? {}, data = !live || !stats.kb ? '' : is.always ? `${(stats.kbps / 1000).toFixed(1)} Mbit/s` : `${stats.kb.toFixed(0)} KB a picture`, none = '–';
   set('cameraOf', world.bots.length > 1 ? `Camera of ${nameOf(world)}` : 'Camera'); set('watch', footage?.bot ? 'Back to the farm' : 'See its live picture'); $('photo').disabled = !live;
   set('camShutter', !live ? none : exposed > 0.3 ? `${exposed.toFixed(1)} s` : `1/${Math.round(1 / exposed)} s`); set('camGain', live ? `${gain.toFixed(gain < 9.95 ? 1 : 0)}×` : none); set('camData', data || none);

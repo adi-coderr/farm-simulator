@@ -31,8 +31,8 @@ test('camera: finds each animal about as often as the real AI did on 720 picture
   const share = (key) => { let photos = 0, hits = 0; for (let k = 0; k < 14; k++) { const w = world({ rnd: seeded(50 + k * 77) }), a = w.herd.add(key); for (let i = 0, last = 0; i < 900; i++) { w.step(1 / 30); if (a.state === 'enter' || w.guard.photos === last) continue; last = w.guard.photos; if (inPicture(a, w.spot)) { photos++; hits += w.guard.streak > 0 ? 1 : 0; } } } return hits / photos; };
   near(share('elephant'), 1, 0.03, 'elephant'); near(share('cow'), 0.77, 0.15, 'cow'); near(share('goat'), 0.63, 0.15, 'goat'); near(share('chital'), 0.43, 0.15, 'deer');
 });
-test('camera: night and thick fog blind it', () => {
-  const best = (o, preset) => { const w = world(o); if (preset) { w.target = { ...preset }; for (let i = 0; i < 500; i++) w.step(0.02); } const a = w.herd.add('cow'); let m = 0; for (let i = 0; i < 1000; i++) { a.x = Math.sin(w.spot.yaw) * 4.5; a.z = Math.cos(w.spot.yaw) * 4.5; a.heading = w.spot.yaw + 1.4; a.state = 'eat'; a.speed = 0.4; w.step(0.02); m = Math.max(m, w.guard.seen[0]?.sure ?? 0); } return m; }; // a cow side-on, 4.5 m away
+test('camera: night without infrared lights and thick fog blind it', () => {
+  const best = (o, preset) => { const w = world(o); w.bot.camera.lights = 0; if (preset) { w.target = { ...preset }; for (let i = 0; i < 500; i++) w.step(0.02); } const a = w.herd.add('cow'); let m = 0; for (let i = 0; i < 1000; i++) { a.x = Math.sin(w.spot.yaw) * 4.5; a.z = Math.cos(w.spot.yaw) * 4.5; a.heading = w.spot.yaw + 1.4; a.state = 'eat'; a.speed = 0.4; w.step(0.02); m = Math.max(m, w.guard.seen[0]?.sure ?? 0); } return m; }; // a cow side-on, 4.5 m away
   assert.ok(best({}) > 0.8, 'clear day'); assert.equal(best({ hour: 23 }), 0, 'night'); assert.ok(best({}, { ...PRESETS.fog, visibility: 8 }) < 0.5, 'fog, 8 m visibility');
 });
 test('camera sees 55 degrees, the motion sensor 110: a cow standing to one side wakes it but is not in the picture', () => {

@@ -8,7 +8,7 @@ import { GAP } from '../physics/crop.js';
 import { MAIZE, PATH_WIDTH, ROW, groundHeight, outside } from '../physics/land.js';
 import { PIPE_TOP, PIPE_BASE } from '../physics/post.js';
 import { BONES } from '../animals/sculpt.js';
-import { LENS, U } from './shading.js';
+import { BARE, LENS, U } from './shading.js';
 
 const N = 256, CELL = 0.08, BOX = 14, CLOSE = 3.5, HIGH = 7, WETTEST = 120, SITES = 24, QUEUE = 8, DRIP = 4.5, EYE = 0.016; // metres, mm/h, mm, and the seconds in which a falling drop looks like one streak
 
@@ -48,7 +48,7 @@ class Shelter {
 
 const VERT = /* glsl */`
   attribute vec4 drop; attribute float rank; uniform highp sampler2D tRoof; uniform vec3 uCentre, uEdgeA, uEdgeB; uniform vec2 uDrift, uWind, uCorner; uniform float uClock, uThin, uPx, uDripEvery, uShutter, uBox; uniform vec3 uSH[ 9 ], uLampAt, uLampWay; uniform vec4 uLamp; varying float vA, vAcross, vAlong; varying vec3 vLight;
-  ${LENS}
+  ${LENS} ${BARE}
   float h1( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
   vec4 roof( vec2 p ) { ivec2 c = ivec2( floor( ( p - uCorner ) / ${CELL} ) ); return any( lessThan( c, ivec2( 0 ) ) ) || any( greaterThanEqual( c, ivec2( ${N} ) ) ) ? vec4( -0.055, -99.0, -0.055, 0.0 ) : texelFetch( tRoof, c, 0 ); }
   void main() {
@@ -72,7 +72,7 @@ const VERT = /* glsl */`
     } else { a = ( viewMatrix * vec4( at, 1.0 ) ).xyz; b = ( viewMatrix * vec4( at - V * uShutter, 1.0 ) ).xyz; w = D * 0.0005; float s = length( b - a ); vA *= uBox < ${BOX.toFixed(1)} ? min( 0.85, 5.0 * w / ( s + 2.0 * w ) ) * smoothstep( 0.12, 0.45, - a.z ) : min( drip ? 0.42 : 0.5, ( drip ? 10.0 : 38.0 ) * w / max( s, 0.004 ) ) * smoothstep( 0.5, 2.4, - a.z ); } // a pixel sees a falling drop only for part of the exposure
     if ( a.z > -0.12 || b.z > -0.12 ) return; float thin = max( w, 0.55 * uPx * - a.z ); vA *= max( w / thin, 0.3 ); vec3 along = b - a; if ( length( along ) < 2.0 * w ) along = normalize( along + vec3( 0.0, 1e-5, 0.0 ) ) * 2.0 * w;
     vec3 side = normalize( cross( along, a ) ) * thin; gl_Position = seen( vec4( a + along * position.y + side * position.x, 1.0 ) );
-    vLight = max( vec3( 0.0 ), uSH[ 0 ] + uSH[ 1 ] - uSH[ 6 ] - uSH[ 8 ] ) * 0.3183; // a drop is a lens: it shows the bright sky
+    vLight = bare( max( vec3( 0.0 ), uSH[ 0 ] + uSH[ 1 ] - uSH[ 6 ] - uSH[ 8 ] ) * 0.3183 ); // a drop is a lens: it shows the bright sky
     if ( uLamp.w > 0.0 ) { vec3 to = a - uLampAt; float far = max( length( to ), 0.15 ); vLight += uLamp.rgb * pow( max( dot( to / far, uLampWay ), 0.0 ), uLamp.w ) * 0.2 / ( far * far ); } // close to a lamp it lights up
   }`;
 const FRAG = /* glsl */`
@@ -82,7 +82,7 @@ const FRAG = /* glsl */`
 export class Rainfall {
   constructor(scene, world, count) {
     this.world = world; this.shelter = new Shelter(world); this.wind = { x: 0, z: 0 }; const v = (value) => ({ value });
-    this.u = { tRoof: v(this.shelter.texture), uCorner: v(this.shelter.corner), uCentre: v(new THREE.Vector3()), uEdgeA: v(new THREE.Vector3()), uEdgeB: v(new THREE.Vector3()), uDrift: v(new THREE.Vector2()), uWind: v(new THREE.Vector2()), uClock: v(0), uThin: v(9), uPx: v(0.001), uDripEvery: v(99), uShutter: v(EYE), uBox: v(BOX), uSH: U.uSH, uClip: U.uClip, uLens: U.uLens, uLamp: U.uLamp, uLampAt: U.uLampAt, uLampWay: U.uLampWay };
+    this.u = { tRoof: v(this.shelter.texture), uCorner: v(this.shelter.corner), uCentre: v(new THREE.Vector3()), uEdgeA: v(new THREE.Vector3()), uEdgeB: v(new THREE.Vector3()), uDrift: v(new THREE.Vector2()), uWind: v(new THREE.Vector2()), uClock: v(0), uThin: v(9), uPx: v(0.001), uDripEvery: v(99), uShutter: v(EYE), uBox: v(BOX), uSH: U.uSH, uClip: U.uClip, uLens: U.uLens, uLamp: U.uLamp, uLampAt: U.uLampAt, uLampWay: U.uLampWay, uBare: U.uBare };
     // One streak and five splash droplets for each drop
     const g = new THREE.InstancedBufferGeometry(), pos = [], idx = []; for (let q = 0; q < 6; q++) { const b = q * 4; for (const [x, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) pos.push(x, y, q); idx.push(b, b + 1, b + 2, b, b + 2, b + 3); } g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     const drips = SITES * QUEUE, n = drips + count, drop = new Float32Array(n * 4), rank = new Float32Array(n), L = mpLambda(WETTEST), top = 1 - Math.exp(-L * 5), site = Array.from({ length: SITES }, Math.random);

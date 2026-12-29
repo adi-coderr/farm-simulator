@@ -16,7 +16,10 @@ export const U = {
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
   uLens: { value: new THREE.Vector4() }, // while a camera's picture is drawn: focal length in half pictures across and up, and how the lens bends lines. x = 0: your own eyes
   uLamp: { value: new THREE.Vector4() }, uLampAt: { value: new THREE.Vector3() }, uLampWay: { value: new THREE.Vector3(0, 0, -1) }, uGrey: { value: 0 }, // a lamp on a camera: strength and beam, place and direction as the viewer sees them; share of infrared in the picture
+  uBare: { value: new THREE.Vector3() }, // how much infrared daylight a camera without infrared filter adds to each colour. 0: with the filter, and your own eyes
 };
+/** Light from the sky as a camera without infrared filter gets it: blue sky sends little infrared, cloud and fog as much as visible light. */
+export const BARE = /* glsl */`uniform vec3 uBare; vec3 bare( vec3 c ) { return c + uBare * c.r * min( c.r / max( c.b, 1e-6 ), 1.2 ); }`;
 
 /** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. */
 export function updateWind(wind, time) {
@@ -43,14 +46,14 @@ export const SKY_UV = /* glsl */`
 
 const FRAG_PARS = /* glsl */`
   uniform vec3 uSH[ 9 ]; uniform sampler2D uHorizon; uniform float uBeta, uClip, uWet, uRain, uTime, uGrey; uniform vec3 uSun, uLampAt, uLampWay; uniform vec4 uLamp; varying vec3 vRay;
-  ${SKY_UV}
+  ${SKY_UV} ${BARE}
   vec3 toWorld( vec3 v ) { return ( vec4( v, 0.0 ) * viewMatrix ).xyz; }
   /** Light arriving on a surface facing n from the whole sky and the ground (second-order spherical harmonics). */
   vec3 skyIrradiance( vec3 n ) {
     vec3 e = uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * n.x * n.y + uSH[5] * n.y * n.z + uSH[6] * ( 3.0 * n.z * n.z - 1.0 ) + uSH[7] * n.x * n.z + uSH[8] * ( n.x * n.x - n.y * n.y );
     return max( e, vec3( 0.0 ) );
   }
-  float occlusion = 1.0;`;
+  float occlusion = 1.0; vec3 through = vec3( 1.0, 1.15, 0.4 ); // colour of the light that shines through a leaf`;
 const AMBIENT = THREE.ShaderChunk.lights_fragment_begin
   .replace('vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', 'vec3 irradiance = skyIrradiance( toWorld( geometryNormal ) ) * occlusion;')
   .replace('vec3 radiance = getIndirectLightRadiance( reflect( - geometryViewDir, radianceNormal ), radianceNormal, material.roughness );', `
@@ -107,14 +110,16 @@ export function lit(material, { key = '', pars = '', move = [], vertex = [], fra
       ...(leaf ? [['lights_physical_pars_fragment', /* glsl */`
         void RE_Leaf( const in IncidentLight l, const in vec3 p, const in vec3 n, const in vec3 v, const in vec3 c, const in PhysicalMaterial m, inout ReflectedLight r ) {
           RE_Direct_Physical( l, p, n, v, c, m, r );
-          r.directDiffuse += saturate( - dot( n, l.direction ) ) * l.color * m.diffuseColor * vec3( 1.0, 1.15, 0.4 ) * ${(leaf * 0.3183).toFixed(4)};
+          r.directDiffuse += saturate( - dot( n, l.direction ) ) * l.color * m.diffuseColor * through * ${(leaf * 0.3183).toFixed(4)};
         }
         #undef RE_Direct
         #define RE_Direct RE_Leaf`]] : []),
-      ...fragment, ['lights_physical_fragment', `if ( uGrey > 0.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${leaf ? '0.38 + 0.6 * dot( diffuseColor.rgb, vec3( 0.3, 0.5, 0.2 ) )' : '0.9 * pow( max( diffuseColor.r, 0.0 ), 0.65 )'} ), uGrey ); // in infrared leaves are pale, and dark things less dark`, 'before'],
+      ...fragment, ['lights_physical_fragment', `if ( uGrey + uBare.r > 0.0 ) { // in infrared leaves are pale, and dark things less dark. Leaves turn pale only beyond the deepest red, so they add less red than other things do
+        float pale = ${leaf ? '0.38 + 0.6 * dot( diffuseColor.rgb, vec3( 0.3, 0.5, 0.2 ) )' : '0.9 * pow( max( diffuseColor.r, 0.0 ), 0.65 )'}; vec3 c = diffuseColor.rgb * ( 1.0 - uGrey ), more = pale * ( uGrey + uBare * ${leaf ? 'vec3( 0.72, 1.27, 0.91 )' : 'vec3( 0.84, 0.97, 0.9 )'} ); diffuseColor.rgb = c + more;${leaf ? ' through = ( c * through + more ) / max( c + more, vec3( 1e-4 ) );' : ''} }`, 'before'],
+      ['lights_fragment_end', 'if ( uBare.r > 0.0 ) { reflectedLight.directSpecular = bare( reflectedLight.directSpecular ); reflectedLight.indirectSpecular = bare( reflectedLight.indirectSpecular ); }'],
       ['opaque_fragment', `gl_FragColor.rgb = min( gl_FragColor.rgb, vec3( uClip ) );${air ? `
         { float far = length( vRay ); vec3 d = vRay / far; d.y = max( d.y, 0.012 ); // what the air between here and the eye takes away, and adds
-          gl_FragColor.rgb = mix( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb, gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);
+          gl_FragColor.rgb = mix( bare( texture2D( uHorizon, skyUV( normalize( d ) ) ).rgb ), gl_FragColor.rgb, exp( - uBeta * far ) ); }` : ''}`]]);
   };
   material.customProgramCacheKey = () => `lit|${key}|${leaf}|${air}`;
   material.userData.shape = { key, pars, move, uniforms, leaf }; return material;

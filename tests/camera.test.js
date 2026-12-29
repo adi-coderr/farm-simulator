@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { near, seeded } from './helpers.js';
-import { CAMERAS, POWER } from '../src/config.js';
+import { CAMERAS, GUARD, POWER } from '../src/config.js';
 import { Camera, angle, electrons, expose, insects, radius, reading, signalToNoise, wifi } from '../src/physics/cameras.js';
 import { inPicture } from '../src/physics/guard.js';
 import { World } from '../src/physics/world.js';
 
 const { ov2640: ov, ip4mp: ip } = CAMERAS, deg = (r) => (r * 180) / Math.PI, grass = (lux) => (0.2 * lux) / Math.PI;
 const world = (o = {}, kind) => { const w = new World({ rnd: seeded(4), hour: 9, dayOfYear: 355, ...o }); w.timeScale = 1; if (kind) w.bot.camera.fit(kind); return w; };
+const lit = (n, on = true) => { const c = new Camera(); c.lights = n; c.night = on ? 'on' : 'off'; c.step(0.1, 0); return c; }; // an OV2640 with this many infrared lights
 
 test('lenses: as wide as the data sheets say, and nothing lands twice in a picture', () => {
   near(deg(ip.across), 90, 0.5); near(deg(ip.tall), 50, 0.5); near(deg(ip.corner), 107, 0.5); near(deg(ov.corner), 66, 0.5); near(deg(ov.across), 54, 1);
@@ -23,13 +24,25 @@ test('exposure: a short shutter in the sun, a long one with full gain at dusk, a
 });
 test('light needed: the IP camera sees at the 0.03 lux it promises with a 1/3 s shutter, the OV2640 needs about thirty times more', () => {
   const need = (c, t, s) => { for (let lux = 1e-3; ; lux *= 1.05) if (signalToNoise(c, electrons(c, grass(lux), t), (c.wide / 640) ** 2) > s) return lux; }; // both seen 640 pixels wide
-  assert.ok(need(ip, 1 / 3, 1) < 0.03); const more = need(ov, 0.04, 1) / need(ip, 0.04, 1); assert.ok(more > 25 && more < 40, `${more}`); near(signalToNoise(ov, 100, 4), 2 * signalToNoise(ov, 100), 1e-9); const a = new Camera(), b = new Camera('ip4mp');
+  assert.ok(need(ip, 1 / 3, 1) < 0.03); const more = need(ov, 0.04, 1) / need(ip, 0.04, 1); assert.ok(more > 25 && more < 40, `${more}`); near(signalToNoise(ov, 100, 4), 2 * signalToNoise(ov, 100), 1e-9); const a = lit(0), b = new Camera('ip4mp');
   assert.equal(a.seeing(0.3, 3), 0, 'full moon'); assert.equal(a.seeing(200, 3), 1); assert.ok(a.seeing(20, 3) > 0.5 && a.seeing(20, 3) < 0.9, 'compression takes away what is nearly black'); assert.ok(b.seeing(1, 3) > 0.9); assert.ok(b.seeing(0.001, 3) < 0.05, 'without infrared');
 });
 test('night vision: comes on in the dark after a few seconds, goes off by day, and reaches about 30 m', () => {
   const c = new Camera('ip4mp'); c.step(4, 1); assert.equal(c.infrared, false, 'a passing cloud'); c.step(2, 1); assert.equal(c.infrared, true); for (let i = 0; i < 20; i++) c.step(1, 4); assert.equal(c.infrared, true, 'not to and fro at dawn'); for (let i = 0; i < 7; i++) c.step(1, 9); assert.equal(c.infrared, false);
   c.step(6, 0); assert.ok(c.seeing(0, 10) > 0.8); assert.ok(c.seeing(0, 30) > 0.3 && c.seeing(0, 30) < 0.85, `${c.seeing(0, 30)} at 30 m`); assert.equal(c.seeing(0, 300), 0); assert.ok(c.contrast(10, 1.6e-4) > 0.9); assert.ok(c.contrast(8, 0.065) < 0.2 && c.contrast(8, 0.065) < 0.4 * Math.exp(-0.065 * 8), 'fog throws its light back');
-  c.night = 'off'; c.step(0.1, 0); assert.equal(c.infrared, false); c.night = 'on'; c.step(0.1, 9e4); assert.equal(c.infrared, true); const o = new Camera(); o.lamp = true; assert.ok(o.seeing(0, 1) > 0.3 && o.seeing(0, 4) === 0, 'the small flash light reaches about a metre');
+  c.night = 'off'; c.step(0.1, 0); assert.equal(c.infrared, false); c.night = 'on'; c.step(0.1, 9e4); assert.equal(c.infrared, true); const o = lit(0); o.lamp = true; assert.ok(o.seeing(0, 1) > 0.3 && o.seeing(0, 4) === 0, 'the small flash light reaches about a metre');
+});
+test('infrared lights for the OV2640: each pair reaches further, and 6 are the fewest that show the whole reach of the motion sensor clearly, also at the edge of the picture', () => {
+  const edge = ov.across / 2, reach = [2, 4, 6, 8].map((n) => lit(n).reach(0, edge)); assert.ok(reach.every((d, i) => !i || d > reach[i - 1] + 0.5)); assert.ok(reach[1] < GUARD.pirRange && reach[2] >= GUARD.pirRange, `${reach}`); assert.equal(lit(0).reach(), 0);
+  const c = lit(6); near(c.reach(), 9.9, 0.3); assert.ok(c.reach(0, 0, 3) > 2 * c.reach(), 'outlines'); assert.ok(c.reach(0.065) < 0.5 * c.reach(), 'fog, 60 m visibility'); near(c.light(0, 5, 0, (28 * Math.PI) / 180), c.light(0, 5) / 2, 1e-9);
+  assert.ok(c.seeing(0, 7) > 0.8 && c.seeing(0, 7, 0, edge) > 0.8); assert.ok(c.seeing(0, 15) > c.seeing(0, 15, 0, edge)); assert.equal(lit(6, false).seeing(0, 3), 0, 'switched off'); assert.equal(lit(0).seeing(0, 3), 0);
+});
+test('infrared lights: need another lens and a higher gain, come on in the dark and go off by day', () => {
+  const c = new Camera(); assert.ok(c.lights === 6 && c.bare); assert.equal(c.gain, 32); assert.ok(c.seeing(20, 3) > lit(0).seeing(20, 3) + 0.1, 'less dark at dusk'); c.step(3, 12); assert.equal(c.infrared, false); c.step(3, 8); assert.equal(c.infrared, true); c.step(3, 20); assert.equal(c.infrared, true, 'not to and fro at dawn'); c.step(3, 30); assert.equal(c.infrared, false);
+  c.step(3, 0); c.lights = 0; c.step(0.02, 0); assert.ok(!c.infrared && !c.bare && c.candela === 0); assert.equal(c.gain, ov.gain); const b = new Camera('ip4mp'); assert.ok(b.lights === 1 && !b.bare); assert.equal(b.gain, ip.gain); near(b.reach(), 18, 1); c.lights = 4; c.night = 'on'; const d = new Camera(); d.copy(c); assert.deepEqual([d.lights, d.night], [4, 'on']);
+});
+test('infrared lights: take 1.3 W each, but only while the board is awake in the dark', () => {
+  const w = world({ hour: 23 }), load = () => { for (let i = 0; i < 80; i++) w.step(0.02); return w.bot.loadW; }; near(load(), POWER.sleepW, 1e-9); w.bot.camera.viewed = true; near(load(), ov.watts + 6 * 1.3, 1e-9); w.bot.camera.lights = 2; near(load(), ov.watts + 2 * 1.3, 1e-9); w.hour = 12; near(load(), ov.watts, 1e-9);
 });
 test('insects: none in the cold, in wind or in rain, one every few seconds on a warm, still night', () => {
   assert.equal(insects(6, 0, 0), 0); assert.equal(insects(28, 7, 0), 0); assert.equal(insects(28, 0, 5), 0); assert.ok(insects(28, 1, 0) > 1 / 8 && insects(28, 1, 0) < 1 / 2);
@@ -45,8 +58,8 @@ test('battery: a winter night is too long for the IP camera, not for the OV2640,
 test('AI: the IP camera sees more of the field but makes animals smaller, and sees them at night', () => {
   const a = new Camera(), b = new Camera('ip4mp'); assert.ok(b.detail < 0.7 * a.detail); a.size = 0; assert.ok(a.detail < 0.6 * new Camera().detail, 'small photos');
   const w = world(), cow = w.herd.add('cow'); cow.x = Math.sin(w.spot.yaw + 0.65) * 6; cow.z = Math.cos(w.spot.yaw + 0.65) * 6; cow.heading = w.spot.yaw + 0.65; assert.equal(inPicture(cow, w.spot), 0); assert.equal(inPicture(cow, w.spot, ip.across), 1);
-  const best = (kind) => { const w = world({ hour: 23 }, kind), c = w.herd.add('cow'); let m = 0; for (let i = 0; i < 900; i++) { c.x = Math.sin(w.spot.yaw) * 4.5; c.z = Math.cos(w.spot.yaw) * 4.5; c.heading = w.spot.yaw + 1.4; c.state = 'eat'; c.speed = 0.4; w.step(0.02); m = Math.max(m, w.guard.seen[0]?.sure ?? 0); } return m; };
-  assert.equal(best('ov2640'), 0); assert.ok(best('ip4mp') > 0.6);
+  const best = (kind, lights = 1) => { const w = world({ hour: 23 }, kind), c = w.herd.add('cow'); w.bot.camera.lights = lights; let m = 0; for (let i = 0; i < 900; i++) { c.x = Math.sin(w.spot.yaw) * 4.5; c.z = Math.cos(w.spot.yaw) * 4.5; c.heading = w.spot.yaw + 1.4; c.state = 'eat'; c.speed = 0.4; w.step(0.02); m = Math.max(m, w.guard.seen[0]?.sure ?? 0); } return m; };
+  assert.equal(best('ov2640', 0), 0); assert.ok(best('ov2640', 6) > 0.6, 'with infrared lights'); assert.ok(best('ip4mp') > 0.6);
 });
 test('board: watching the live picture keeps it awake, so the first photo is checked at once', () => {
   const first = (watch) => { const w = world(); w.bot.camera.viewed = watch; w.herd.add('cow'); let felt = 0; for (let i = 0; i < 4000; i++) { w.step(0.02); if (!felt && w.guard.motion) felt = w.guard.t; if (w.guard.photos) return [w.guard.t - felt, w.bot.loadW]; } };
