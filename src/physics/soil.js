@@ -45,6 +45,16 @@ export function et0(netRadiation, T, rh, u2) {
   return Math.max(0, mmPerHour) / 3.6e6;
 }
 
+/**
+ * What a crop takes from the soil, next to the reference grass (FAO-56, chapters 7 and 9): `plants` drink through their leaves, more the more leaf there is, and the sun
+ * dries the `bare` ground between them, which small plants leave open. Moist ground and plants together come to 1.2. `roots`: how deep they drink, in metres.
+ */
+export function thirst({ height, lai, roots }) {
+  const plants = 0.15 + (Math.min(1.2, 1 + 0.1 * height) - 0.15) * (1 - Math.exp(-0.7 * lai)), cover = ((plants - 0.15) / 1.05) ** (1 + 0.5 * height);
+  return { plants, bare: Math.min(1.2 - plants, 1.2 * (1 - cover)), roots };
+}
+const GRASS = { plants: 1, bare: 0, roots: 0.15 };
+
 export class Soil {
   constructor(theta = 0.22) { this.reset(theta); }
   reset(theta = 0.22) {
@@ -54,11 +64,12 @@ export class Soil {
   }
   get stored() { return this.th.reduce((a, b) => a + b * DZ, this.pond); }
   at(depth) { return this.th[Math.min(LAYERS - 1, Math.max(0, Math.floor(depth / DZ)))]; }
-  step(seconds, rainRate, evapRate) { // rates in m/s
+  /** Rates in m/s; `crop`: what thirst() gives for it. */
+  step(seconds, rainRate, evapRate, crop = GRASS) {
     const n = Math.ceil(seconds / 20);
-    for (let i = 0; i < n; i++) this.#sub(seconds / n, rainRate, evapRate);
+    for (let i = 0; i < n; i++) this.#sub(seconds / n, rainRate, evapRate, crop);
   }
-  #sub(dt, rain, evap) {
+  #sub(dt, rain, evap, { plants, bare, roots }) {
     const th = this.th, q = new Float64Array(LAYERS + 1), K = Array.from(th, conductivity), P = Array.from(th, pull);
     this.total.rain += rain * dt;
     // What bare ground can take: suction and gravity. The ridges drink the rain that falls on them, and what is too much
@@ -75,9 +86,11 @@ export class Soil {
     for (let i = 0; i < LAYERS; i++) th[i] += (q[i] - q[i + 1]) * dt / DZ;
     this.total.drained += q[LAYERS] * dt;
 
-    // The crop and the sun take water mostly from the top, and less once half of what plants can use is gone (FAO-56)
-    let sum = 0, use = 0; const w = Array.from(th, (t, i) => { const a = Math.min(1, Math.max(0, (t - WILT) / (CAPACITY - WILT))); use += a / LAYERS; sum += a * Math.exp(-i / 3); return a * Math.exp(-i / 3); });
-    const want = evap * (1 - share) * dt * Math.min(1, use / 0.5);
+    // Between the plants the sun dries the uppermost 10 cm: at full speed until 9 mm are gone, then more and more slowly (FAO-56)
+    if (bare) { const top = [2 * Math.max(0, th[0] - LOAM.r), Math.max(0, th[1] - LOAM.r)], all = top[0] + top[1], out = evap * bare * (1 - share) * dt * Math.min(1, Math.max(0, (th[0] + th[1]) / 2 - LOAM.r) / (CAPACITY - 0.09 - LOAM.r)); if (all > 0) for (const i of [0, 1]) { e = Math.min((out * top[i]) / all, Math.max(0, th[i] - LOAM.r) * DZ); th[i] -= e / DZ; this.total.evaporated += e; } }
+    // The crop takes water where its roots are, most of it near the top, and less once half of what they can use is gone (FAO-56)
+    const deep = Math.min(LAYERS, Math.max(2, Math.round((4 * roots) / DZ))); let sum = 0, use = 0; const w = Array.from(th, (t, i) => { if (i >= deep) return 0; const a = Math.min(1, Math.max(0, (t - WILT) / (CAPACITY - WILT))), near = Math.exp((-i * DZ) / roots); use += a / deep; sum += a * near; return a * near; });
+    const want = evap * plants * (1 - share) * dt * Math.min(1, use / 0.5);
     if (sum > 0) for (let i = 0; i < LAYERS; i++) { e = Math.min((want * w[i]) / sum, Math.max(0, th[i] - WILT) * DZ); th[i] -= e / DZ; this.total.evaporated += e; }
 
     // Overfull layers push the surplus up

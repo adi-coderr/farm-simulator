@@ -35,7 +35,7 @@ async function start() {
   const camera = new THREE.PerspectiveCamera(38, 1, 0.06, 9000), eye = new THREE.PerspectiveCamera(42, 1, 0.03, 9000), orbit = new OrbitControls(camera, canvas); Object.assign(orbit, { enableDamping: true, minDistance: 0.8, maxDistance: 24, maxPolarAngle: 1.62 });
   const buttons = [...document.querySelectorAll('[data-view]')], views = new Views({ camera, eye, orbit, world, bots, onChange: (name) => buttons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === name)) });
   buttons.forEach((b) => b.addEventListener('click', () => views.set(b.dataset.view)));
-  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera') }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye, animals, farm });
+  const overlay = new Overlay({ scene, holder: $('labels'), world, animals, bots, frame: $('frame'), button: $('toCamera'), hidden: () => { const a = views.name === 'animals' && views.animal; return a && outside(a.x, a.z) < 0 && world.crop.top > a.sp.height * a.scale ? a : null; } }), cutaway = new Cutaway($('soil')), footage = new Footage({ renderer, picture, world, sky, eye, animals, farm });
   let rect = [0, 0, 1, 1], box = { x: 0, y: 0, w: 1, h: 1 }; // where the camera's picture is on the stage: in screen pixels from the bottom, and in page pixels from the top
   const fit = () => { // the camera's picture goes between the heading and the buttons, and has its own size; otherwise the scene fills the stage
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = renderer.getPixelRatio(), on = Boolean(footage.bot); $('feed').hidden = !on; if (!on) { picture.size(w * dpr, h * dpr); return; }
@@ -52,7 +52,7 @@ async function start() {
     if (i >= 0) watch(i); else if (found && found.a.state !== 'flee' && !(hit?.distance < found.distance)) { map.change('herd'); herd.picked = found.a; } else if (hit) { if (hit.i === world.chosen) push(Math.max(0.2, hit.point.y)); else choose(hit.i); } else if (herd.picked) { const p = ground(ray.ray); if (p) herd.send(herd.picked, p.x, p.z); else herd.picked = null; } // a click on the sky lets it go
   });
   /** Where a click meets the crop, or the path beside it. */
-  const ground = ({ origin: o, direction: d }) => { for (const y of [0.3, 0]) { const t = (y - o.y) / d.y, x = o.x + d.x * t, z = o.z + d.z * t, off = outside(x, z); if (t > 0 && off < (y ? 0 : 5)) return { x, z }; } return null; };
+  const ground = ({ origin: o, direction: d }) => { for (const y of [0.67 * world.crop.is.height, 0]) { const t = (y - o.y) / d.y, x = o.x + d.x * t, z = o.z + d.z * t, off = outside(x, z); if (t > 0 && off < (y ? 0 : 5)) return { x, z }; } return null; };
   addEventListener('keydown', (e) => { if (e.key === 'Escape') world.herd.picked = null; });
   canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || views.name === 'eye') return; const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; ray.setFromCamera(new THREE.Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), camera); canvas.style.cursor = e.buttons ? '' : bots.cameraAt(camera, r.width, r.height, x, y) >= 0 || animals.hit(ray) ? 'pointer' : world.herd.picked && ground(ray.ray) ? 'crosshair' : ''; });
   const watch = (i = world.chosen) => { if (i !== world.chosen) choose(i); canvas.style.cursor = ''; views.set('eye'); $('cameraBox').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }; $('toCamera').addEventListener('click', () => watch()); $('change').addEventListener('click', () => watch());
@@ -79,7 +79,8 @@ async function start() {
   const go = () => { bots.match(); farm.place(); rainfall.place(); views.moved(); };
   const place = (x, z) => { world.place(x, z); go(); }, choose = (i) => { world.chosen = i; go(); };
   const count = (n) => { const was = world.bot, more = n > world.bots.length; world.setCount(n); if (more) world.chosen = world.bots.length - 1; if (world.bot !== was) go(); else { bots.match(); farm.place(); rainfall.place(); } };
-  const map = bindControls(world, { push: () => push(1.2), send, place, choose, count, lead, forces: (on) => { overlay.showForces = on; }, camera: { watch, refit, save, leave: () => views.set('front'), finds: (on) => { overlay.showFinds = on; footage.dirty = true; } } });
+  const grow = (size) => { world.grow(size); views.grown(); }; // plant the field with another size of plants
+  const map = bindControls(world, { push: () => push(1.2), send, grow, place, choose, count, lead, forces: (on) => { overlay.showForces = on; }, camera: { watch, refit, save, leave: () => views.set('front'), finds: (on) => { overlay.showFinds = on; footage.dirty = true; } } });
 
   let last = performance.now(), time = 0, uiAt = -1, seen = world.bot, wasFallen = false, late = 0;
   const frame = (dt) => {
@@ -96,5 +97,5 @@ async function start() {
     overlay.update(cam, eyes); if (eyes && footage.dirty) { footage.show(rect); overlay.finds(footage); } cutaway.update(world); if (time - uiAt > 0.15) { uiAt = time; readings(world, footage); }
   };
   renderer.setAnimationLoop(() => { const t = performance.now(), dt = Math.min(0.05, Math.max(0.001, (t - last) / 1000)); if (footage.bot ? footage.pace(t - last) : picture.pace(t - last)) size(); last = t; frame(dt); });
-  window.fertobot = { world, frame, send, place, choose, count, lead, map, views, setView: (name) => views.set(name), camera, orbit, renderer, picture, sky, farm, animals, rainfall, bots, scene, cutaway, footage, watch, refit, PANEL_Y }; // for the browser console and automated checks
+  window.fertobot = { world, frame, send, grow, place, choose, count, lead, map, views, setView: (name) => views.set(name), camera, orbit, renderer, picture, sky, farm, animals, rainfall, bots, scene, cutaway, footage, watch, refit, PANEL_Y }; // for the browser console and automated checks
 }

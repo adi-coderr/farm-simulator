@@ -1,7 +1,8 @@
 import { SPECIES } from './animals/species.js';
-import { GUARD, POWER } from './config.js';
+import { CROPS, GUARD, POWER } from './config.js';
 import { inside } from './physics/behaviour.js';
 import { wifi } from './physics/cameras.js';
+import { EYE, reach } from './physics/guard.js';
 import { FIELD, MAIZE, ROW, edgeAt, nearestEdge, standAt, standing } from './physics/land.js';
 import { PANEL_Y } from './physics/post.js';
 import { BOTS_MAX, PRESETS } from './physics/world.js';
@@ -33,8 +34,36 @@ function bindAnimals(world, send) {
     const b = document.createElement('button'); b.dataset.animal = key; b.innerHTML = `<img src="${PICTURES[`./animals/pictures/${key}.webp`] ?? ''}" alt="" width="120" height="84"><b>${name}</b><span></span>`;
     b.addEventListener('click', () => send(key)); $('animals').append(b);
   }
-  $('away').addEventListener('click', () => world.herd.sendAway()); $('regrow').addEventListener('click', () => world.crop.regrow());
+  $('away').addEventListener('click', () => world.herd.sendAway()); $('regrow').addEventListener('click', () => world.regrow());
   $('alarm').addEventListener('change', (e) => { for (const b of world.bots) b.guard.alarm = e.target.checked; });
+}
+
+/** A plant of this size beside a Fertobot, to scale: one unit is 5 cm. */
+function drawPlant({ height }) {
+  const n = Math.round(3 + 2.4 * height), wide = 20 * Math.min(0.65 * height, 0.27 + 0.1 * height), at = (t) => 43 - 20 * height * (0.1 + 0.72 * t);
+  const leaves = Array.from({ length: n }, (_, i) => { const t = i / (n - 1), y = at(t), l = wide * (1 - 0.45 * t), up = l * (0.15 + 1.1 * t), w = 0.36 * l; return [1, -1].map((s) => `M43 ${y.toFixed(1)}q${(s * l * 0.35).toFixed(1)} ${(-up * 0.75 - w).toFixed(1)} ${(s * l).toFixed(1)} ${(-up).toFixed(1)}q${(-s * l * 0.4).toFixed(1)} ${(up * 0.45 + w).toFixed(1)} ${(-s * l).toFixed(1)} ${up.toFixed(1)}z`).join(''); }).join('');
+  return `<svg viewBox="7 0 52 44" aria-hidden="true"><path class="bot" d="M16.8 43v-6h3.4v6h-1v-3.6h-1.4v3.6zM17.3 36.5h2.4V18.2h-2.4zM11.600 18.600l13.300-3 .3 1-13.300 3z"/><path class="stem" d="M43 43V${at(0.95).toFixed(1)}"/><path class="leaves" d="${leaves}"/><path class="soil" d="M8 43h50"/></svg>`;
+}
+/** One button for each size of plants. */
+function bindPlants(world, grow) {
+  for (const [size, is] of Object.entries(CROPS)) {
+    const b = document.createElement('button'); b.dataset.size = size; b.innerHTML = `${drawPlant(is)}<b>${is.name}</b><span>${is.height < 1 ? `${Math.round(is.height * 100)} cm` : `${is.height} m`}</span>`;
+    b.addEventListener('click', () => { if (world.crop.kind !== size) grow(size); }); $('plants').append(b);
+  }
+}
+
+const senses = new WeakMap(); // what senseOf() worked out for each Fertobot
+/** How far off, by day, the motion sensor of a Fertobot feels a cow in this crop, and the AI knows a cow and a goat, in metres. Worked out again about once a second: plants that are eaten hide less. */
+function senseOf({ crop }, bot) {
+  const { spot, camera } = bot, key = [crop.kind, spot.x, spot.z, camera.kind, camera.size].join(), t = performance.now(), was = senses.get(bot); if (was?.key === key && t < was.until) return was;
+  const [cow, goat] = [SPECIES.cow, SPECIES.goat].map((sp) => reach(crop, spot, sp, camera)), now = { key, until: t + 700 + 600 * Math.random(), felt: cow.felt, cow: cow.known, goat: goat.known, leafy: cow.known < 4 }; senses.set(bot, now); return now;
+}
+const roughly = (m) => `${Math.round(2 * m) / 2}\u00a0m`;
+let planted = ''; // the size its button was last set to
+/** Which size of plants the field has, and what that means for the chosen Fertobot. */
+function plantsNow(world) {
+  const { crop, bot } = world, { is, kind } = crop, s = senseOf(world, bot); if (kind !== planted) { planted = kind; press('[data-size]', (b) => b.dataset.size === kind); }
+  set('plantNote', `${is.like ? `About as high as ${is.like}${is.height > EYE ? ', and higher than the camera' : ''}.` : 'A few weeks old.'}${bot.post.fallen ? '' : ` ${s.leafy ? 'The leaves hide most animals: by' : 'By'} day ${nameOf(world)} can spot a cow up to ${roughly(s.cow)} away and a goat up to ${roughly(s.goat)}.`}`);
 }
 
 /** Where a spot in the field is, in words. */
@@ -56,14 +85,14 @@ function bindCamera(world, { watch, leave, refit, save, finds }) {
 let drawMap = () => {}, drawHerd = () => {}, drawn = ''; // the map draws itself again when Fertobots have moved, or another one is chosen; the animals on it several times a second
 /** A small map, north up. Tap or drag on it, or use the arrow keys, to choose where an animal goes, where animals walk in, or where the chosen Fertobot stands. */
 function bindMap(world, { place, choose, count, lead }) {
-  const { herd } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a) => `${(Math.sin(a) * GUARD.pirRange).toFixed(2)} ${(Math.cos(a) * GUARD.pirRange).toFixed(2)}`, sector = `M0 0 ${rim(-half)}A${GUARD.pirRange} ${GUARD.pirRange} 0 0 0 ${rim(half)}z`;
+  const { herd } = world, map = $('map'), L = FIELD.size, half = (GUARD.pirAngleDeg * Math.PI) / 360, rim = (a, r) => `${(Math.sin(a) * r).toFixed(2)} ${(Math.cos(a) * r).toFixed(2)}`, sector = (r) => `M0 0 ${rim(-half, r)}A${r} ${r} 0 0 0 ${rim(half, r)}z`;
   $('maize').innerHTML = MAIZE.map((m) => `<rect x="${m.x0}" y="${m.z0}" width="${m.x1 - m.x0}" height="${m.z1 - m.z0}"/>`).join('');
   let setting = 'herd', draft = null, grab = null, wait = 0, who = null, held = false, keys = null; // draft: the spot you are pointing at; the Fertobot or the animal (who) goes there when you let go. held: you carry the animal there by its dot
   const show = () => {
-    const { chosen } = world, many = world.bots.length > 1, spots = world.spots.map((s, i) => (setting === 'spot' && i === chosen && draft) || s), at = spots[chosen], g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = spots.map((s) => Math.hypot(g.x - s.x, g.z - s.z)), first = far.indexOf(Math.min(...far));
-    const felt = spots.some((s) => { const off = Math.atan2(eat.x - s.x, eat.z - s.z) - s.yaw; return Math.hypot(eat.x - s.x, eat.z - s.z) < GUARD.pirRange && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half; });
+    const { chosen } = world, many = world.bots.length > 1, spots = world.spots.map((s, i) => (setting === 'spot' && i === chosen && draft) || s), at = spots[chosen], g = edgeAt(herd.gate), eat = { x: g.x + g.into.x * 3.5, z: g.z + g.into.z * 3.5 }, far = spots.map((s) => Math.hypot(g.x - s.x, g.z - s.z)), first = far.indexOf(Math.min(...far)), feels = world.bots.map((b) => senseOf(world, b).felt);
+    const felt = spots.some((s, i) => { const off = Math.atan2(eat.x - s.x, eat.z - s.z) - s.yaw; return Math.hypot(eat.x - s.x, eat.z - s.z) < feels[i] && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < half; });
     $('gate').setAttribute('transform', `translate(${g.x - g.into.x * 7.5} ${g.z - g.into.z * 7.5}) rotate(${(Math.atan2(g.into.x, -g.into.z) * 180) / Math.PI})`);
-    const to = (s) => `translate(${s.x} ${s.z})`, size = many ? 5 : 2.6; $('reach').innerHTML = spots.map((s) => `<path d="${sector}" transform="${to(s)} rotate(${(-s.yaw * 180) / Math.PI})"/>`).join('');
+    const to = (s) => `translate(${s.x} ${s.z})`, size = many ? 5 : 2.6; $('reach').innerHTML = spots.map((s, i) => `<path d="${sector(feels[i])}" transform="${to(s)} rotate(${(-s.yaw * 180) / Math.PI})"/>`).join('');
     const mark = (s, i) => `<g class="${i === chosen ? (many ? 'on' : 'on one') : ''}" transform="${to(s)}"><rect x="${-size / 2}" y="${-size / 2}" width="${size}" height="${size}"/>${many ? `<text y="${i > 8 ? 1.25 : 1.5}"${i > 8 ? ' class="two"' : ''}>${i + 1}</text>` : ''}</g>`, marks = spots.map(mark); marks.push(...marks.splice(chosen, 1)); $('posts').innerHTML = marks.join(''); // the chosen one on top
     // The wind sign goes in the middle, or else where it is furthest from any Fertobot. Its word is left out when there is no room for it
     const room = (x, z) => Math.min(...spots.map((s) => Math.hypot(s.x - x, s.z - z))); let sign = [16, 13]; if (room(16, 16) < 9) for (let x = 5; x <= 27; x++) for (let z = 5; z <= 26; z++) if (room(x, z) > room(...sign) + 0.01) sign = [x, z];
@@ -123,7 +152,7 @@ function bindMap(world, { place, choose, count, lead }) {
   drawMap = show; drawHerd = animals; change('herd'); return { change: (what) => { settle(); change(what); } };
 }
 
-export function bindControls(world, { push, send, forces, camera, ...field }) {
+export function bindControls(world, { push, send, grow, forces, camera, ...field }) {
   const t = world.target;
   const show = () => {
     $('cloud').value = t.cloud * 100; $('rain').value = fromRain(t.rain); $('visibility').value = fromVis(t.visibility); $('wind').value = t.wind * 3.6; $('windFrom').value = t.windFrom; labels();
@@ -151,7 +180,7 @@ export function bindControls(world, { push, send, forces, camera, ...field }) {
     Object.assign(t, PRESETS[b.dataset.preset]); show(); press('[data-preset]', (x) => x === b);
   }));
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { world.timeScale = +b.dataset.speed; press('[data-speed]', (x) => x === b); }));
-  bindAnimals(world, send); const map = bindMap(world, field); bindCamera(world, camera); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
+  bindAnimals(world, send); bindPlants(world, grow); const map = bindMap(world, field); bindCamera(world, camera); $('push').addEventListener('click', push); $('forces').addEventListener('change', (e) => forces(e.target.checked));
   $('reset').addEventListener('click', () => world.post.reset());
   $('dry').addEventListener('click', () => world.soil.reset());
   show(); readings(world); return map;
@@ -167,7 +196,7 @@ export function readings(world, footage) {
   set('air', `${clock(world.hour)}, ${Math.round(world.temp)} °C, humidity ${Math.round(world.humidity * 100)}%, ${sun.elevation > 0 ? `${Math.round(light.ghi)} W/m² of sunlight` : world.moon.elevation > 0 ? `moon ${Math.round(world.moon.lit * 100)}% lit` : 'no sun or moon'}`);
 
   if (held !== 'depth') $('depth').value = post.depth * 100; if (held !== 'tilt') $('tilt').value = post.tiltDeg; set('depthOut', `${Math.round(post.depth * 100)} cm`); set('tiltOut', `${Math.round(post.tiltDeg)}°`);
-  const many = world.bots.length > 1, key = [world.chosen, ...world.spots.flatMap((s) => [s.x, s.z])].join(); if (key !== drawn) { drawn = key; drawMap(); }
+  const many = world.bots.length > 1, sense = senseOf(world, bot), key = [world.chosen, ...world.bots.flatMap((b) => [b.spot.x, b.spot.z, roughly(senseOf(world, b).felt)])].join(); if (key !== drawn) { drawn = key; drawMap(); }
   set('holdOf', many ? `${nameOf(world)}, hold in the soil` : 'Hold in the soil'); set('groundOf', many ? `In the ground at ${nameOf(world)}` : 'In the ground');
 
   // Hold
@@ -178,10 +207,10 @@ export function readings(world, footage) {
   set('holdNote', post.fallen ? 'The soil’s grip gave way. Set it upright, dig it deeper or let the soil dry.'
     : `Tipping force ${post.peak.toFixed(0)} of ${post.capacity.toFixed(0)} N·m the soil can hold${post.sway < 5e-5 ? '' : `. Top moves ${(post.sway * 1000).toFixed(post.sway < 0.01 ? 1 : 0)} mm`}`);
 
-  set('windNow', `${(bot.windNow * 3.6).toFixed(0)} km/h`); set('windNote', `Average ${(wind.mean(PANEL_Y) * 3.6).toFixed(0)} km/h, ${wind.lee > 0.3 ? 'sheltered by the maize' : 'slowed by the crop'}`);
+  set('windNow', `${(bot.windNow * 3.6).toFixed(0)} km/h`); set('windNote', `Average ${(wind.mean(PANEL_Y) * 3.6).toFixed(0)} km/h, ${wind.lee > 0.3 ? 'sheltered by the maize' : world.crop.top > PANEL_Y ? 'in among the plants' : 'slowed by the crop'}`);
   $('windArrow').setAttribute('transform', `rotate(${(world.wind.fromDeg + 180).toFixed(0)})`); $('windArrow').style.opacity = now.wind < 0.1 ? 0.2 : 1;
 
-  set('solar', `${bot.solarW.toFixed(1)} W`); set('solarNote', sun.elevation > 0 ? `${Math.round(bot.poa)} W/m² on the glass, cells ${Math.round(bot.cellTemp)} °C` : 'No sunlight');
+  set('solar', `${bot.solarW.toFixed(1)} W`); set('solarNote', sun.elevation > 0 ? `${Math.round(bot.poa)} W/m² on the glass, ${bot.shade > 0.05 ? `plants take ${Math.round(bot.shade * 100)}% of the light` : `cells ${Math.round(bot.cellTemp)} °C`}` : 'No sunlight');
   const net = bot.chargeW, full = bot.battery >= POWER.batteryWh - 0.01, pct = Math.round((bot.battery / POWER.batteryWh) * 100);
   const hours = bot.battery / Math.max(-net, 1e-9), left = hours > 48 ? `${Math.min(99, Math.round(hours / 24))} days` : hours > 1.5 ? `${Math.round(hours)} hours` : `${Math.max(2, Math.round(hours * 60))} minutes`;
   set('battery', `${pct}%`);
@@ -189,9 +218,9 @@ export function readings(world, footage) {
 
   // An animal stands out until its contrast drops below about 5 percent
   const { camera } = bot, reach = Math.log(1 / 0.05) / world.beta, see = camera.seeing(world.lux, 5, world.beta), sight = see <= 0 ? 'Too dark for a picture' : camera.infrared ? `Night vision is ${camera.running ? 'on' : 'ready'}` : see < 0.6 ? `Dim light, ${camera.gain < 10 ? 'dark' : 'noisy'} pictures` : reach > 1000 ? 'Clear view' : `Can see ${metres(reach)}`;
-  const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', `${sight}, ${Math.round(camera.contrast(10, world.beta, world.lux) * 100)}% of contrast left at 10\u00a0m`); set('guard', about); cameraNow(world, footage);
+  const [state, about] = guardSays(world, bot); set('sight', state); set('sightNote', see > 0 && sense.leafy ? `Leaves hide a cow more than ${roughly(sense.cow)} away` : `${sight}, ${Math.round(camera.contrast(10, world.beta, world.lux) * 100)}% of contrast left at 10\u00a0m`); set('guard', about); cameraNow(world, footage);
   set('water', `${soil.pond > 0.0004 ? `Water stands ${(standing(soil.pond).deep * 100).toFixed(1)} cm deep in the furrows` : 'No water stands in the furrows'}. ${(soil.total.runoff * 1000).toFixed(0)} mm of rain has run off.`);
-  botsNow(world); animalsNow(world);
+  botsNow(world); animalsNow(world); plantsNow(world);
 }
 
 let shown = ''; // what the camera's controls were last set to
@@ -222,14 +251,15 @@ function botsNow(world) {
 
 /** What the electronics of one are doing: a few words, and a sentence. */
 function guardSays(world, bot) {
-  const { herd } = world, { guard, spot, camera } = bot, ip = camera.is.always, open = ip || camera.viewed || world.cameraOn, its = nameOf(world, world.bots.indexOf(bot)), Its = cap(its);
+  const { herd } = world, { guard, spot, camera } = bot, ip = camera.is.always, open = ip || camera.viewed || world.cameraOn, its = nameOf(world, world.bots.indexOf(bot)), Its = cap(its), felt = Math.round(senseOf(world, bot).felt);
   const best = guard.seen[0], real = best && herd.list.find((x) => x.id === best.id)?.sp.name.toLowerCase(), sure = best && Math.round(best.steady * 100), other = best && real && real !== best.name ? ` The AI knows only 10 animals and has no ${real}.` : '';
   const { recent } = guard, found = recent.filter(Boolean).length;
   if (guard.state === 'off') return ['No power', `The battery is empty, so ${its} is off.`];
   if (guard.ringing) return ['Buzzer on', 'The buzzer is on for 5 seconds. Animals close enough to be startled run away.'];
+  if (bot.post.fallen) return ['Fallen over', `${Its} lies on the ground, so its sensor and camera notice nothing.`];
   if (camera.starting) return ['Starting', 'The power is back, and the camera is starting.'];
   const near = Math.min(...herd.list.filter((x) => x.state !== 'enter').map((x) => x.distanceTo(spot.x, spot.z)));
-  if (guard.state === 'asleep') return [open ? 'Waiting' : 'Asleep', `${near > GUARD.pirRange && near < 99 ? `The nearest animal is ${near.toFixed(0)} m away. ` : ''}${open ? `The camera is on, but the AI checks its photos only after something warm moves within about ${GUARD.pirRange}\u00a0m.` : `${Its} sleeps until something warm moves within about ${GUARD.pirRange}\u00a0m of its motion sensor.`}`];
+  if (guard.state === 'asleep') return [open ? 'Waiting' : 'Asleep', `${near > felt && near < 99 ? `The nearest animal is ${near.toFixed(0)} m away. ` : ''}${open ? `The camera is on, but the AI checks its photos only after something warm moves within about ${felt}\u00a0m.` : `${Its} sleeps until something warm moves within about ${felt}\u00a0m of its motion sensor.`}`];
   if (guard.state !== 'watching') return ['Waking up', `The motion sensor felt something warm move. The ${ip ? 'board' : 'camera'} is starting.`];
   if (!best) return ['Watching', guard.beside ? `The motion sensor feels an animal, but it is outside the camera’s view. The sensor covers ${GUARD.pirAngleDeg}°, the camera only ${degrees(camera.is.across)}°.` : 'The AI checks 4 photos a second. No animal found yet.'];
   if (!recent.slice(-4).some(Boolean)) return ['Not sure', `Perhaps ${a(best.name)}, but the AI must be 50% sure to act.${other.replace('The AI', 'It')}`];

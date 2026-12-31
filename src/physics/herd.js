@@ -106,8 +106,8 @@ export class Herd {
       }
     }
     for (const a of this.list) a.step(dt, world, (who, foot) => {
-      const inField = outside(foot.x, foot.z) < 0.2, r = Math.sqrt(a.sp.hoof / Math.PI), f = a.forward;
-      if (inField) this.crop.tread(foot.x, foot.z, r + 0.13, clamp(a.sp.mass / 260, 0.18, 1), f.x, f.z);
+      const inField = outside(foot.x, foot.z) < 0.2, r = Math.sqrt(a.sp.hoof / Math.PI), f = a.forward, wade = clamp(this.crop.is.height - 0.45, 0, 1) * 0.5 * a.sp.girth; // in a tall crop its body breaks plants too (est.)
+      if (inField) this.crop.tread(foot.x, foot.z, r + 0.13 + wade, clamp(a.sp.mass / 260, 0.18, 1), f.x, f.z);
       if (inField || foot.sink > 0.006) this.mark({ x: foot.x, z: foot.z, yaw: a.heading, r, depth: foot.sink, round: !!a.sp.trunk });
     });
     this.list = this.list.filter((a) => !((a.state === 'flee' || a.state === 'leave') && (Math.hypot(a.x - a.from.x, a.z - a.from.z) > 42 || Math.hypot(a.x - a.exit.x, a.z - a.exit.z) < 4 || a.t > 40)));

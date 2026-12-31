@@ -1,7 +1,7 @@
 // Everything that grows, as real 3D leaves: the crop, the neighbours' crops, grass and trees. Plants are drawn in
 // groups; each frame picks the ones in view and gives near ones more detail.
 import * as THREE from 'three';
-import { SITE } from '../config.js';
+import { CROPS } from '../config.js';
 import { U, lit, plantShape, shadowOf } from './shading.js';
 
 export const random = (seed) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -47,15 +47,31 @@ class Growth {
 }
 
 const ovate = (width) => (t) => width * 0.5 * (t < 0.1 ? 0.07 + t * 0.6 : 0.13 * Math.max(0, 1 - (t - 0.1) * 6) + Math.sin(Math.PI * Math.min(1, (t - 0.1) / 0.9) ** 0.66) ** 0.88);
-/** The crop of the product pictures: broad pointed leaves on short stalks, big and low outside, small and upright on top. */
-export function cropPlant(seed, detail) {
-  const rnd = random(seed), g = new Growth(), H = SITE.cropHeight, count = 13, [n, m, wider] = [[9, 2, 1], [5, 1, 1], [3, 1, 1.25], [2, 1, 1.7]][detail];
+/**
+ * How the crop is built at each size, all lengths in metres. leaves: how many. on: where on the stem the lowest and the highest one sit.
+ * long, wide: length and width of a leaf at the bottom, half-way up and at the top. For the lowest and the highest one: stalk, its length;
+ * rise and droop, how steeply the leaf starts and how far it bends down (radians); shade, how much light it gets. stem: radius at the foot.
+ */
+const BUILD = {
+  seedling: { leaves: 6, on: [0.032, 0.066], long: [0.04, 0.07, 0.05], wide: [0.027, 0.042, 0.028], stalk: [0.012, 0.004], rise: [0.25, 1.15], droop: [0.8, 0.7], shade: [0.85, 1.04], stem: 0.0022 },
+  small: { leaves: 9, on: [0.012, 0.13], long: [0.17, 0.165, 0.115], wide: [0.098, 0.095, 0.068], stalk: [0.01, 0], rise: [0.6, 1.3], droop: [1.7, 0.95], shade: [0.72, 1.04], stem: 0.006 },
+  medium: { leaves: 13, on: [0.012, 0.252], long: [0.36, 0.275, 0.19], wide: [0.205, 0.16, 0.115], stalk: [0, 0], rise: [0.72, 1.32], droop: [1.95, 1], shade: [0.62, 1.04], stem: 0.011 },
+  large: { leaves: 17, on: [0.09, 0.63], long: [0.28, 0.31, 0.17], wide: [0.165, 0.185, 0.1], stalk: [0.09, 0.02], rise: [0.4, 1.3], droop: [1.65, 1], shade: [0.52, 1.04], stem: 0.013 },
+  tall: { leaves: 22, on: [0.17, 1.02], long: [0.27, 0.33, 0.17], wide: [0.165, 0.205, 0.1], stalk: [0.12, 0.02], rise: [0.35, 1.3], droop: [1.6, 1], shade: [0.45, 1.04], stem: 0.016 },
+  giant: { leaves: 26, on: [0.32, 1.62], long: [0.27, 0.34, 0.17], wide: [0.17, 0.215, 0.1], stalk: [0.14, 0.02], rise: [0.3, 1.3], droop: [1.55, 1], shade: [0.4, 1.04], stem: 0.02 },
+};
+/** The crop of the product pictures: broad pointed leaves on short stalks, big and low outside, small and upright on top. As it grows, the stem carries them higher. */
+export function cropPlant(seed, detail, size = 'medium') {
+  const b = BUILD[size], H = CROPS[size].height, rnd = random(seed), g = new Growth(), k = b.long[0] / 0.36, count = b.leaves, [n, m, wider] = [[9, 2, 1], [5, 1, 1], [3, 1, 1.25], [2, 1, 1.7]][detail], line = ([p, q], t) => p + (q - p) * t, bow = ([p, q, r], t) => p + (r - p) * t + (4 * q - 2 * p - 2 * r) * t * (1 - t);
   for (let i = 0; i < count; i++) {
     const t = i / (count - 1), r = [rnd(), rnd(), rnd(), rnd(), rnd()]; if ((detail === 2 && i % 3 === 1) || (detail === 3 && i % 3)) continue;
-    g.blade({ at: V((r[0] - 0.5) * 0.015, 0.012 + t * (H - 0.21), (r[1] - 0.5) * 0.015), yaw: i * 2.4 + r[2] * 0.6, rise: 0.72 + 0.6 * t + r[3] * 0.18, droop: 1.95 - 0.95 * t + r[4] * 0.3, length: (0.36 - 0.17 * t + r[0] * 0.05) * 1.05,
-      wide: ovate((0.205 - 0.09 * t + r[1] * 0.02) * wider), fold: 0.34 + r[2] * 0.2, wave: 0.2, twist: (r[3] - 0.5) * 0.7, n, m, order: t, shade: 0.62 + 0.42 * t, stalk: 0.08, phase: r[4], tone: [0.93 + 0.12 * t, 1, 1.08] });
+    const yaw = i * 2.4 + r[2] * 0.6, at = V((r[0] - 0.5) * 0.015 * k, line(b.on, t), (r[1] - 0.5) * 0.015 * k), stalk = line(b.stalk, t), foot = at.clone(); let more = 0;
+    if (stalk && detail < 2) { at.add(V(Math.cos(yaw) * stalk * 0.75, stalk * 0.66, Math.sin(yaw) * stalk * 0.75)); g.stem([foot, foot.clone().lerp(at, 0.5).add(V(0, -stalk * 0.04, 0)), at], [0.3, 0.22, 0.17].map((w) => w * b.stem), detail ? 3 : 4, { tone: [1.15, 1.1, 0.8], order: t }); } else more = stalk; // far off its stalk counts as part of the leaf
+    g.blade({ at, yaw, rise: line(b.rise, t) + r[3] * 0.18, droop: line(b.droop, t) + r[4] * 0.3, length: (bow(b.long, t) + r[0] * 0.05 * k) * 1.05 + more,
+      wide: ovate((bow(b.wide, t) + r[1] * 0.02 * k) * wider), fold: 0.34 + r[2] * 0.2, wave: 0.2, twist: (r[3] - 0.5) * 0.7, n, m, order: t, shade: line(b.shade, t), stalk: 0.08, phase: r[4], tone: [0.93 + 0.12 * t, 1, 1.08] });
   }
-  if (detail < 2) g.stem([V(0, -0.03, 0), V(0.003, H * 0.3, 0.002), V(0, H * 0.62, 0)], [0.011, 0.008, 0.004], detail ? 4 : 7, { tone: [1.1, 1.1, 0.8] });
+  if (H < 0.5) { if (detail < 2) g.stem([V(0, -0.03, 0), V(0.003, H * 0.3, 0.002), V(0, H * 0.62, 0)], [b.stem, b.stem * 0.727, b.stem * 0.364], detail ? 4 : 7, { tone: [1.1, 1.1, 0.8] }); }
+  else if (detail < 3) { const top = b.on[1] + 0.01, bent = [0, 0.3, 0.55, 0.8, 1].map((t, i) => V(0.012 * Math.sin(i * 2.1 + seed), t ? top * t : -0.03, 0.012 * Math.cos(i * 1.7 + seed))); g.stem(bent, [1, 0.86, 0.7, 0.5, 0.25].map((w) => w * b.stem), [8, 5, 3][detail], { tone: [1.05, 1.05, 0.75] }); }
   return g.done();
 }
 /** Maize for the neighbours: a jointed stalk, long arching leaves and a tassel. */
@@ -170,6 +186,11 @@ export class Planting {
   }
   /** Put other plants in their place. */
   fill({ at, look }) { this.at = at; this.look = look; this.n = at.length / 4; this.moved = true; }
+  /** Give its plants other shapes, as many as before: for each level, and for each part of the shadow. */
+  dress(levels, shades, size, tall) {
+    [...this.levels, ...this.shades].forEach(({ meshes }, k) => meshes.forEach(({ g }, i) => { const shape = [...levels, ...shades][k][i]; g.setIndex(shape.index); for (const name of Object.keys(shape.attributes)) g.setAttribute(name, shape.attributes[name]); }));
+    this.size = size; this.tall = tall; this.moved = true;
+  }
   /** Choose what to draw for this camera. */
   update(camera) {
     const sun = U.uSun.value; if (!this.moved && Math.abs(sun.y - this.lastSun) < 0.02 && this.lastView.equals(camera.matrixWorldInverse)) return; this.moved = false; this.lastSun = sun.y; this.lastView.copy(camera.matrixWorldInverse);

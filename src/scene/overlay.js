@@ -7,8 +7,9 @@ import { PANEL_Y } from '../physics/post.js';
 const UP = new THREE.Vector3(0, 1, 0), RED = [1.5, 0.13, 0.02], v = new THREE.Vector3(), w = new THREE.Vector3(), q = new THREE.Vector3();
 
 export class Overlay {
-  constructor({ scene, holder, world, animals, bots, frame, button }) {
-    Object.assign(this, { scene, holder, world, animals, bots, frame, button, showForces: true, showFinds: true, boxes: new Map(), tags: [] });
+  /** `hidden`: gives the animal that you go along with, while the crop hides it from you. */
+  constructor({ scene, holder, world, animals, bots, frame, button, hidden }) {
+    Object.assign(this, { scene, holder, world, animals, bots, frame, button, hidden, showForces: true, showFinds: true, boxes: new Map(), tags: [] });
     const arrow = () => {
       const m = new THREE.MeshBasicMaterial({ fog: false }), g = new THREE.Group(), rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 1, 16).translate(0, 0.5, 0), m), tip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.09, 24).translate(0, 0.045, 0), m);
       g.add(rod, tip); g.visible = false; scene.add(g); return { g, m, rod, tip, F: new THREE.Vector3(), at: new THREE.Vector3(), label: this.#span('force') };
@@ -42,8 +43,8 @@ export class Overlay {
       const t = tags[i]; if (eye || !(many || g.ringing)) { t.hidden = true; return; } const p = post.place({ x: 0, y: PANEL_Y + 0.1, z: 0 }), text = [many && i + 1, g.ringing && 'Buzzer on'].filter(Boolean).join(': ');
       t.classList.toggle('buzz', g.ringing); t.classList.toggle('beep', g.ringing && g.beeps); this.#pin(t, w.set(p.x, p.y, p.z), cam, text);
     });
-    const a = eye ? null : world.herd.picked, to = a?.going ? a.home : null; if (a) this.#pin(this.led, w.set(a.x, a.sp.height * a.scale + 0.12, a.z), cam, a.home ? world.herd.name(a) : `${world.herd.name(a)}: click where it should go`); else this.led.hidden = true;
-    if (to) this.#pin(this.goal, w.set(to.x, 0.4, to.z), cam, 'Goes here'); else this.goal.hidden = true;
+    const { picked } = world.herd, a = eye ? null : picked ?? this.hidden(), to = a && a === picked && a.going ? a.home : null; if (a) this.#pin(this.led, w.set(a.x, a.sp.height * a.scale + 0.12, a.z), cam, a.home || a !== picked ? world.herd.name(a) : `${world.herd.name(a)}: click where it should go`); else this.led.hidden = true;
+    if (to) this.#pin(this.goal, w.set(to.x, 0.9 * world.crop.is.height, to.z), cam, 'Goes here'); else this.goal.hidden = true;
     // The camera button stands beside the lens, while you can see the lens
     const { lens } = this.bots.chosen; lens.getWorldPosition(v); lens.getWorldDirection(w); const off = v.distanceTo(cam.position); button.hidden = eye || off > 12 || w.dot(q.subVectors(cam.position, v)) < 0.15 * off; if (button.hidden) return;
     v.project(cam); const W = this.holder.clientWidth, H = this.holder.clientHeight, x = (v.x * 0.5 + 0.5) * W, y = (0.5 - v.y * 0.5) * H; button.hidden = v.z > 1 || x < 0 || x > W || y < 0 || y > H; if (!button.hidden) button.style.transform = `translate(${(x - button.offsetWidth - 14 - 60 / off).toFixed(1)}px,${(y - button.offsetHeight / 2).toFixed(1)}px)`;

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { FOG_BACK, FOG_NEAR, angle, electrons, expose, insects, radius, reading, wifi } from '../physics/cameras.js';
 import { pass, target } from './render.js';
+import { LOW } from '../physics/wind.js';
 import { LENS, U, leafSpeed, swayOf } from './shading.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), v = (value) => ({ value }), CELLS = [32, 18], DROPS = 8, BUGS = 3, GREY = (128 / 255).toFixed(6), STRIP = [1024, 64];
@@ -268,7 +269,7 @@ export class Footage {
 
   /** Leaves that the wind moves by a pixel or more while the shutter is open for T seconds. Only then are the plants near the camera drawn once more, to see how far each leaf gets. */
   #leaves(T) {
-    const { world, farm, picture, movers, t, camera } = this, { U10, crop, h, speed } = world.wind, way = leafSpeed(U10 * (crop.mean(h) + 2.5 * crop.gust(h))) * T * camera.is.lens.f * camera.picture.w; if (way < 2.5) { this.plants?.forEach((q) => (q.m.visible = false)); return 0; } // `way`: how far the fastest leaf tip gets, in pixels, if it is 1 m away; few leaves reach half of that
+    const { world, farm, picture, movers, t, camera } = this, { U10, crop, speed } = world.wind, way = leafSpeed(U10 * Math.max(...[crop, LOW].map((c) => c.mean(c.h) + 2.5 * c.gust(c.h)))) * T * camera.is.lens.f * camera.picture.w; if (way < 2.5) { this.plants?.forEach((q) => (q.m.visible = false)); return 0; } // `way`: how far the fastest leaf tip gets, in pixels, if it is 1 m away; few leaves reach half of that
     const u = (this.sway ??= { uOpen: v(0), uCarry: v(0), uShare: v(1), tAO: v(null), uSize: v(new THREE.Vector2()) }); u.uOpen.value = T; u.uCarry.value = speed; u.tAO.value = picture.a.texture; u.uSize.value.set(t.move.width, t.move.height);
     this.plants ??= farm.plantings.flatMap(({ levels }) => levels.flatMap(({ meshes }, i) => meshes.filter(({ mesh }) => mesh.material.userData.shape.leaf).map(({ mesh, g }) => { const { uniforms, code } = swayOf(mesh.material), m = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: SWAY(code), fragmentShader: MOVE.fragmentShader, uniforms: { ...uniforms, ...u }, side: THREE.DoubleSide })); m.frustumCulled = false; movers.add(m); return { m, mesh, from: i ? Math.sqrt(levels[i - 1].to) : 1 }; })));
     let any = 0; for (const q of this.plants) { q.m.visible = q.mesh.visible && way > 2.5 * q.from; if (q.m.visible) any = 1; } return any;

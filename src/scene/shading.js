@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { WIDEST } from '../physics/cameras.js';
 import { MAIZE } from '../physics/land.js';
+import { LOW } from '../physics/wind.js';
 
 export const UNIT = 0.01; // scene light units per W/m2
 const N = 320, SPAN = 160, PLANT = 0.5; // metres of air along the wind held in the texture; a plant does not feel gusts smaller than itself
@@ -16,14 +17,16 @@ export const U = {
   uWet: { value: 0 }, uRain: { value: 0 }, uPush: { value: Array.from({ length: PUSHERS }, () => new THREE.Vector4(0, 0, 0, 0)) }, uPushN: { value: 0 },
   uLens: { value: new THREE.Vector4() }, // while a camera's picture is drawn: focal length in half pictures across and up, and how the lens bends lines. x = 0: your own eyes
   uLamp: { value: new THREE.Vector4() }, uLampAt: { value: new THREE.Vector3() }, uLampWay: { value: new THREE.Vector3(0, 0, -1) }, uGrey: { value: 0 }, uInfra: { value: 0 }, // a lamp on a camera: strength and beam, place and direction as the viewer sees them; share of infrared in the picture, and in the lamp's own light
+  uOwn: { value: new THREE.Vector4(LOW.h, 0.009, 1, 0.6) }, // the crop of your own field: its height, how far it bends (`give` of plantShape), the wind at its tops next to that at low crop, and how much of it the maize takes away
   uBare: { value: new THREE.Vector3() }, // how much infrared daylight a camera without infrared filter adds to each colour. 0: with the filter, and your own eyes
 };
 /** Light from the sky as a camera without infrared filter gets it: blue sky sends little infrared, cloud and fog as much as visible light. The picture can hold no more than 65504, which the sun would exceed. */
 export const BARE = /* glsl */`uniform vec3 uBare; vec3 bare( vec3 c ) { return min( c + uBare * c.r * min( c.r / max( c.b, 1e-6 ), 1.2 ), vec3( 6e4 ) ); }`;
 
-/** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. */
+/** Gusts travel with the wind: the air at a plant s metres downwind is what passed the Fertobots s / U seconds ago. This is the wind at the top of low crop. */
 export function updateWind(wind, time) {
-  const top = wind.U10 * wind.crop.mean(wind.h), stir = wind.U10 * wind.crop.gust(wind.h);
+  const top = wind.U10 * LOW.mean(LOW.h), stir = wind.U10 * LOW.gust(LOW.h), { crop, tall, h } = wind, lost = (c) => Math.max(0, 1 - tall.mean(c.h) / c.mean(c.h));
+  U.uOwn.value.x = h; U.uOwn.value.z = crop.mean(h) / LOW.mean(LOW.h); U.uOwn.value.w = (0.6 * lost(crop)) / lost(LOW); // a crop as tall as the maize gets no shelter from it
   for (let i = 0; i < N; i++) { const g = wind.gust(((i + 0.5) / N - 0.5) * SPAN, PLANT); gusts[i * 4] = top + g.u * stir; gusts[i * 4 + 1] = g.v * stir; }
   gustTex.needsUpdate = true; U.uDir.value.set(wind.dir.x, wind.dir.z); U.uHome.value.set(wind.home.x, wind.home.z); U.uTime.value = time % 1000;
 }
@@ -147,16 +150,17 @@ export function swayOf(material) {
   const { pars, move, uniforms } = material.userData.shape, code = move.map(([, c]) => c).join('\n').replaceAll('uTime', '( uTime - ago )').replaceAll('windAt( iA.xz )', 'windAt( iA.xz + uDir * uCarry * ago )');
   return { uniforms: { ...U, ...uniforms }, code: `${LENS} ${WIND}\n${pars} uniform float uCarry; vec3 plantAt( float ago ) { vec3 transformed = position; ${code} return transformed; }` };
 }
-/** Speed of the fastest leaf tips in this wind at the top of the crop, in m/s: the same numbers as in plantShape(). */
+/** Speed of the fastest leaf tips in this wind at the top of a crop, in m/s: the same numbers as in plantShape(). */
 export const leafSpeed = (wind) => 12 * Math.min(wind * 0.0045, 0.035);
 
 const box = (b) => `vec4( ${[b.x0, b.x1, b.z0, b.z1].map((q) => q.toFixed(2)).join(', ')} )`;
 const WIND = /* glsl */`
-  uniform sampler2D uGust; uniform vec2 uDir, uHome; uniform float uTime; uniform vec4 uPush[ ${PUSHERS} ]; uniform int uPushN;
+  uniform sampler2D uGust; uniform vec2 uDir, uHome; uniform float uTime; uniform vec4 uOwn, uPush[ ${PUSHERS} ]; uniform int uPushN;
+  float lee = 0.6; // how much of the wind right behind the maize is missing
   /** Share of the wind left at a plant by maize standing upwind of it. */
   float past( vec2 at, vec4 b ) {
     vec2 k = - uDir + 1e-4, a = ( b.xz - at ) / k, c = ( b.yw - at ) / k, lo = min( a, c ), hi = max( a, c ); float near = max( lo.x, lo.y ), hit = smoothstep( -3.0, 3.0, min( hi.x, hi.y ) - near ) * step( 0.0, near );
-    return 1.0 - 0.6 * hit * exp( - near / ${(15 * MAIZE[0].h).toFixed(1)} );
+    return 1.0 - lee * hit * exp( - near / ${(15 * MAIZE[0].h).toFixed(1)} );
   }
   vec2 windAt( vec2 at ) { return texture2D( uGust, vec2( 0.5 - dot( at - uHome, uDir ) / ${SPAN.toFixed(1)}, 0.5 ) ).xy * past( at, ${box(MAIZE[0])} ) * past( at, ${box(MAIZE[1])} ); }
   vec2 gustVector( vec2 g ) { return uDir * g.x + vec2( - uDir.y, uDir.x ) * g.y; }`;
@@ -164,9 +168,10 @@ const WIND = /* glsl */`
 /**
  * Plants, one instance each: iA = x, y, z, turn; iB = size, tint, seed, height; iC = eaten, trodden flat, and which way.
  * Geometry gives leaf = (order from bottom 0 to top 1, distance along the leaf, flutter, phase) and root = where the leaf joins.
- * `give`: bend per (m/s)^2. Drag grows with speed squared; plants streamline, so the bend levels off.
+ * `give`: bend per (m/s)^2. Drag grows with speed squared; plants streamline, so the bend levels off. `own`: the crop of your
+ * own field, whose height and give can change.
  */
-export function plantShape({ height, give, eaten = false, push = false, flutter = 1 }) {
+export function plantShape({ height, give, eaten = false, push = false, flutter = 1, own = false }) {
   return {
     pars: /* glsl */`
       attribute vec4 iA; attribute vec4 iB; attribute vec4 leaf; attribute vec3 root; ${eaten ? 'attribute vec4 iC;' : ''} varying vec4 vPlant; varying vec4 vLeaf;
@@ -178,12 +183,12 @@ export function plantShape({ height, give, eaten = false, push = false, flutter 
       { float c = cos( iA.w ), s = sin( iA.w ); plantTurn = mat3( c, 0.0, - s, 0.0, 1.0, 0.0, s, 0.0, c ); objectNormal = plantTurn * objectNormal; ${eaten ? 'if ( iC.y > 0.001 ) objectNormal = turnTo( objectNormal, iC.zw, iC.y * 1.35 );' : ''}${push ? ' vec3 tp = tipped(); if ( tp.z > 0.01 ) objectNormal = turnTo( objectNormal, tp.xy, tp.z );' : ''} }`],
     move: ['begin_vertex', /* glsl */`
       {
-        float c = cos( iA.w ), s = sin( iA.w ); mat3 rot = mat3( c, 0.0, - s, 0.0, 1.0, 0.0, s, 0.0, c ); vec3 p = transformed; float full = ${height.toFixed(3)};
+        float c = cos( iA.w ), s = sin( iA.w ); mat3 rot = mat3( c, 0.0, - s, 0.0, 1.0, 0.0, s, 0.0, c ); vec3 p = transformed; float full = ${own ? 'uOwn.x; lee = uOwn.w' : height.toFixed(3)};
         ${eaten ? /* glsl */`
-          float gone = clamp( ( iC.x * 1.3 - ( 1.0 - leaf.x ) ) / 0.3, 0.0, 1.0 );
+          float from = min( 0.85 / full, 1.0 ), gone = clamp( ( iC.x * 1.3 - abs( from - leaf.x ) / max( from, 1.0 - from ) ) / 0.3, 0.0, 1.0 ); // eaten from the top, or from where a mouth reaches a tall plant
           if ( gone > 0.0 ) { float cut = 1.0 - gone + ( gone < 1.0 ? 0.13 * sin( leaf.w * 9.0 + position.x * 90.0 + position.z * 70.0 ) * step( 0.05, gone ) : 0.0 ); if ( leaf.y > cut ) p = root + ( p - root ) * max( cut, 0.0 ) / max( leaf.y, 0.001 ); }` : ''}
         p = rot * p * iB.x;
-        vec2 g = windAt( iA.xz ), q = gustVector( g ) * length( g ) * ${give.toFixed(5)}; q /= 1.0 + length( q ) * 1.6;
+        vec2 g = windAt( iA.xz )${own ? ' * uOwn.z' : ''}, q = gustVector( g ) * length( g ) * ${own ? 'uOwn.y' : give.toFixed(5)}; q /= 1.0 + length( q ) * 1.6;
         float up = clamp( p.y / full, 0.0, 1.25 ), beat = length( g ), ph = iB.z * 40.0 + leaf.w * 6.28;
         vec3 shift = vec3( q.x, - dot( q, q ) * 0.5, q.y ) * up * up * full;
         shift += vec3( 0.35, 1.0, 0.35 ) * sin( uTime * ( 7.0 + 5.0 * fract( leaf.w * 7.3 ) ) + ph ) * min( beat * 0.0045, 0.035 ) * leaf.z * ${flutter.toFixed(2)};

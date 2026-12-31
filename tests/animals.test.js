@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { near, seeded } from './helpers.js';
 import { SPECIES } from '../src/animals/species.js';
 import { buzzerLevel, dutyFactor, intakeRate, sinkDepth, strideLength, walkSpeed } from '../src/physics/animals.js';
-import { PLANT_KG } from '../src/physics/crop.js';
 import { edgeAt, nearestEdge, outside } from '../src/physics/land.js';
 import { World } from '../src/physics/world.js';
 
@@ -30,9 +29,9 @@ for (const key of Object.keys(SPECIES)) test(`${key}: walks in, eats at the righ
   }
   assert.ok(eatingFrom > 0 && eatingFrom < 25, `first bite after ${eatingFrom} s`);
   assert.ok(first.eatenKg > 0, 'ate something'); assert.ok(outside(first.x, first.z) < 0.3, 'is in the field'); assert.ok(closest > 0.1, `came ${closest} m from the post`);
-  assert.ok(first.eatenKg < intakeRate(first.sp.mass * first.scale ** 3) * (start - eatingFrom) * 1.35 + PLANT_KG * 1.2, 'no faster than its appetite');
+  assert.ok(first.eatenKg < intakeRate(first.sp.mass * first.scale ** 3) * (start - eatingFrom) * 1.35 + w.crop.is.kg * 1.2, 'no faster than its appetite');
   // What the animals swallowed is exactly what the plants lost
-  let lost = 0; for (let i = 0; i < w.crop.count; i++) lost += w.crop.eaten[i] * PLANT_KG * w.crop.size[i];
+  let lost = 0; for (let i = 0; i < w.crop.count; i++) lost += w.crop.eaten[i] * w.crop.is.kg * w.crop.size[i];
   near(w.herd.list.reduce((s, a) => s + a.eatenKg, 0), lost, 1e-4, 'kg'); near(w.crop.eatenKg, lost, 1e-4, 'kg');
   assert.ok(w.post.lean < 0.02, 'post still stands');
 });

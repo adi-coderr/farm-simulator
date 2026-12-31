@@ -8,6 +8,7 @@ import { groundHeight } from '../physics/land.js';
 import { lit, updatePushers } from './shading.js';
 import { Planting, SHADE } from './plants.js';
 
+const HELD = 12; // the most animals that can have leaves in their mouth at once, and more
 const TAU = Math.PI * 2, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, wrap = (a) => a - TAU * Math.round(a / TAU);
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), AXIS = { x: V(1), y: V(0, 1), z: V(0, 0, 1) };
 const v1 = V(), v2 = V(), v3 = V(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), ONE = V(1, 1, 1);
@@ -206,19 +207,19 @@ class Rig {
 /** Draws every animal of the herd. */
 export class Animals {
   constructor(scene, tex, world, farm) {
-    this.scene = scene; this.tex = tex; this.world = world; this.studio = new Studio(); this.rigs = new Map(); this.coats = {}; this.group = new THREE.Group(); scene.add(this.group);
-    // Leaves on their way to a mouth: a whole plant in a trunk, a small bunch between teeth
-    const n = 12, f = () => new Float32Array(n * 4); this.held = new Planting(this.group, farm.leaves, [{ shapes: farm.shapes[1].slice(0, 1), to: 60 }], { at: f(), look: f(), state: f(), size: 1 });
+    this.scene = scene; this.tex = tex; this.world = world; this.farm = farm; this.studio = new Studio(); this.rigs = new Map(); this.coats = {}; this.group = new THREE.Group(); scene.add(this.group);
+    // Leaves on their way to a mouth: a small bunch between teeth, a plant from the field in a trunk
+    const f = () => new Float32Array(HELD * 4), hold = () => new Planting(this.group, farm.leaves, [{ shapes: farm.low[1].slice(0, 1), to: 60 }], { at: f(), look: f(), state: f(), size: 2.5 }); this.bunches = hold(); this.pulled = hold();
   }
   #coat(model) { return (this.coats[model.key] ??= { skin: coat(model, this.tex, false), fur: model.data.shells ? coat(model, this.tex, true) : null }); }
   update(dt, time, camera) {
-    const { rigs, world, studio } = this, list = world.herd.list, push = [];
+    const { rigs, world, studio } = this, list = world.herd.list, push = [], H = world.crop.is.height;
     for (const [a, r] of rigs) if (!list.includes(a)) { r.remove(); rigs.delete(a); }
     for (const a of list) {
       let r = rigs.get(a); if (!r) { r = new Rig(a, this.group); rigs.set(a, r); studio.first(a.key); } const model = studio.models[a.key]; if (!model?.rough) continue; r.dress(model, this.#coat(model)); r.pose(dt, time, world);
       const d = Math.hypot(a.x - camera.position.x, a.z - camera.position.z), { fine, rough, fur } = r.meshes, near = fine && d < 11 * Math.max(1, a.sp.height * 0.7); if (fine) fine.visible = near; rough.visible = !near; if (fur) fur.visible = d < 7;
-      // What tips the plants over: the whole body of a low animal, only the legs of a tall one
-      if (a.sp.hind.j[1][0] < 0.5) { const f = a.forward; for (const z of [a.sp.fore.j[4][1], a.sp.hind.j[4][1]]) push.push({ x: a.x + f.x * z * a.scale, z: a.z + f.z * z * a.scale, r: a.sp.girth * a.scale + 0.12, k: 1, d }); } else for (const q of a.feet) push.push({ x: q.x, z: q.z, r: Math.sqrt(a.sp.hoof / Math.PI) + 0.16, k: 0.8, d });
+      // What tips the plants over: the whole body of an animal lower than they are, only the legs of a tall one. High plants lean less to make way
+      if (a.sp.hind.j[1][0] < 1.1 * H) { const f = a.forward, wide = a.sp.girth * a.scale + 0.12, k = Math.min(1, (1.7 * wide) / H); for (const z of [a.sp.fore.j[4][1], a.sp.hind.j[4][1]]) push.push({ x: a.x + f.x * z * a.scale, z: a.z + f.z * z * a.scale, r: wide, k, d }); } else for (const q of a.feet) push.push({ x: q.x, z: q.z, r: Math.sqrt(a.sp.hoof / Math.PI) + 0.16, k: 0.8, d });
     }
     push.sort((p, q) => p.d - q.d); updatePushers(push.slice(0, 10)); this.#hold(camera);
   }
@@ -242,11 +243,11 @@ export class Animals {
     return first;
   }
   #hold(camera) {
-    const { at, look, state, n } = this.held; let i = 0;
+    const { bunches, pulled, farm } = this, n = [0, 0]; if (this.kind !== farm.kind) { this.kind = farm.kind; pulled.dress([farm.shapes[1]], [], 2.5, 1); }
     for (const [a, r] of this.rigs) {
-      const size = !r.legs || i >= n ? 0 : a.sp.trunk ? a.carry : a.state === 'eat' && a.headUp < 0.3 && a.bite > 0.38 && a.bite < 0.92 ? 0.3 * a.sp.hip ** 0.4 * (1 - smooth(0.62, 0.92, a.bite)) : 0; if (size < 0.03) continue;
-      v1.copy(a.sp.trunk ? r.tip : r.mouth).applyMatrix4(r.body); const f = a.forward; at.set([v1.x, v1.y - (a.sp.trunk ? 0.12 : 0.05) * size, v1.z, a.id * 2.4], i * 4); look.set([size, 0.5, 0.3, 0], i * 4); state.set([0, 0.42, f.z, -f.x], i * 4); i++;
+      const from = a.sp.trunk ? 1 : 0, { at, look, state } = from ? pulled : bunches, i = n[from], size = !r.legs || i >= HELD ? 0 : a.sp.trunk ? a.carry : a.state === 'eat' && a.headUp < 0.3 && a.bite > 0.38 && a.bite < 0.92 ? 0.3 * a.sp.hip ** 0.4 * (1 - smooth(0.62, 0.92, a.bite)) : 0; if (size < 0.03) continue;
+      v1.copy(a.sp.trunk ? r.tip : r.mouth).applyMatrix4(r.body); const f = a.forward; at.set([v1.x, v1.y - (a.sp.trunk ? 0.27 * this.world.crop.is.height : 0.05) * size, v1.z, a.id * 2.4], i * 4); look.set([size, 0.5, 0.3, 0], i * 4); state.set([0, 0.42, f.z, -f.x], i * 4); n[from]++;
     }
-    for (; i < n; i++) at[i * 4 + 1] = -999; this.held.moved = true; this.held.update(camera);
+    for (const [k, p] of [bunches, pulled].entries()) { for (let i = n[k]; i < HELD; i++) p.at[i * 4 + 1] = -999; p.moved = true; p.update(camera); }
   }
 }

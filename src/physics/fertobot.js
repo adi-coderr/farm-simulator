@@ -12,7 +12,7 @@ export class Fertobot {
   /** `spot`: where it stands and which way it looks. `wind`: the wind over the whole field. */
   constructor(spot, wind, rnd) {
     this.spot = spot; this.wind = new LocalWind(wind, spot); this.post = new Post(spot); this.guard = new Guard(rnd); this.camera = new Camera();
-    this.battery = 0.6 * POWER.batteryWh; this.solarW = this.poa = this.loadW = this.chargeW = 0; this.cellTemp = 25; this.windNow = 0; this.crushed = false; this.on = true;
+    this.battery = 0.6 * POWER.batteryWh; this.solarW = this.poa = this.shade = this.loadW = this.chargeW = 0; this.cellTemp = 25; this.windNow = 0; this.crushed = false; this.on = true;
   }
   /** Dug in again at another spot. */
   moveTo(spot) { Object.assign(this.spot, spot); this.post.reset(); this.guard.restart(); this.crushed = false; }
@@ -24,11 +24,11 @@ export class Fertobot {
     this.post.step(dt, this.wind, world.rho, world.soil.th);
     this.#crush(world.crop);
 
-    // Panel
-    const normal = this.post.panelNormal, u = this.wind.mean(PANEL_Y);
-    this.poa = normal.y > 0 ? planeOfArray(world.light, world.sun.dir, normal, SITE.albedo) : 0;
+    // Panel. Plants that are higher than it is now, standing or fallen, take some of its light. The cells are in series, so a leaf's shadow on one of them holds back the others too (est.)
+    const normal = this.post.panelNormal, u = this.wind.mean(PANEL_Y), { crop } = world, at = this.post.place({ x: 0, y: PANEL_Y, z: 0 }), through = crop.lets(at, at.y, world.sun.dir), sky = crop.letsSky(at, at.y), glass = (sun, sky) => (normal.y > 0 ? planeOfArray(world.light, world.sun.dir, normal, SITE.albedo, sun, sky) : 0), open = glass(1, 1);
+    this.poa = glass(through, sky); this.shade = open > 0 ? 1 - this.poa / open : 0; // shade: share of the light that the plants take
     this.cellTemp = world.temp + this.poa / (25 + 6.84 * u); // Faiman
-    this.solarW = Math.max(0, PRODUCT.panel.width * PRODUCT.panel.depth * POWER.moduleEfficiency * this.poa
+    this.solarW = Math.max(0, PRODUCT.panel.width * PRODUCT.panel.depth * POWER.moduleEfficiency * glass(through ** 2, sky)
       * (1 + POWER.tempCoefficient * (this.cellTemp - 25)) * POWER.wiringEfficiency);
 
     // Electronics and battery. Lithium cells take a limited current, and less as they fill up.
@@ -42,9 +42,9 @@ export class Fertobot {
     this.chargeW = flow(this.loadW);
     this.battery = clamp(this.battery + (this.chargeW * real + flow(this.on ? takes(kept) : 0) * (sim - real)) / 3600, 0, POWER.batteryWh);
   }
-  /** A falling post flattens the crop under it. */
+  /** A falling post flattens the crop under it, whatever its size. */
   #crush(crop) {
     if (this.post.lean < 1.1) { this.crushed = false; return; } if (this.crushed) return; this.crushed = true;
-    for (let y = 0.2; y < PANEL_Y + 0.1; y += 0.15) { const p = this.post.place({ x: 0, y, z: 0 }); crop.tread(p.x, p.z, y > 1.2 ? 0.4 : 0.22, 1, p.x - this.spot.x, p.z - this.spot.z); }
+    for (let y = 0.2; y < PANEL_Y + 0.1; y += 0.15) { const p = this.post.place({ x: 0, y, z: 0 }); crop.tread(p.x, p.z, y > 1.2 ? 0.4 : 0.22, 1 / crop.is.soft, p.x - this.spot.x, p.z - this.spot.z); }
   }
 }

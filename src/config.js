@@ -65,6 +65,24 @@ export const CAMERAS = {
   },
 };
 
+/**
+ * How big the plants in your field can be: one broad-leaved crop from seedling to taller than the Fertobot, always 46 cm apart
+ * in rows of 75 cm. The neighbours' fields stay as they are.
+ * height: metres. like: a real crop that gets about as high (FAO-56, table 12). lai: square metres of leaf over each square
+ * metre of ground, measured on the plants as drawn (BUILD in scene/plants.js; tests/crop.test.js compares them).
+ * kg: leaves and soft stem of one plant (est.). soft: how easily a foot flattens one, next to the medium size (est.).
+ * give: how far the wind bends it, as a share of its height for each (m/s)^2 (est.). roots: metres down to which most of its
+ * water comes from (est.). clear: plants this near a Fertobot, in metres, were taken out to dig it in (est.).
+ */
+export const CROPS = {
+  seedling: { name: 'Seedlings', height: 0.12, like: '', lai: 0.03, kg: 0.004, soft: 1.6, give: 0.008, roots: 0.05, clear: 0 },
+  small: { name: 'Small', height: 0.25, like: 'spinach', lai: 0.33, kg: 0.035, soft: 1.25, give: 0.009, roots: 0.1, clear: 0 },
+  medium: { name: 'Medium', height: 0.45, like: 'groundnut', lai: 1.55, kg: 0.22, soft: 1, give: 0.009, roots: 0.15, clear: 0 },
+  large: { name: 'Large', height: 0.8, like: 'brinjal', lai: 2.05, kg: 0.45, soft: 0.7, give: 0.007, roots: 0.2, clear: 0.45 },
+  tall: { name: 'Tall', height: 1.2, like: 'cotton', lai: 3, kg: 0.8, soft: 0.5, give: 0.0055, roots: 0.25, clear: 0.6 },
+  giant: { name: 'Very tall', height: 1.8, like: 'sunflower', lai: 3.8, kg: 1.5, soft: 0.4, give: 0.0045, roots: 0.3, clear: 0.8 },
+};
+
 export const SITE = {
   latitudeDeg: 23, longitudeDeg: 78, altitudeM: 450, // central India (est.)
   clockDeg: 82.5, // Indian Standard Time follows the sun at this longitude
@@ -72,6 +90,6 @@ export const SITE = {
   meanC: [18, 21, 26, 31, 34, 31, 27, 25.5, 26, 25, 21, 18],
   swingC: [7.5, 8, 8.5, 8.5, 7.5, 5, 3, 2.7, 4, 6.5, 7.5, 7.5],
   dewC: [9, 8, 8, 9, 13, 21, 24, 24, 22, 16, 11, 9],
-  cropHeight: 0.45,
+  crop: 'medium', // size of the plants when the page opens: one of CROPS
   albedo: 0.2,
 };

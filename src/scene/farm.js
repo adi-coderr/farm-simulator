@@ -43,8 +43,7 @@ export class Farm {
   get spot() { return this.world.spot; }
   /** Fertobots stand somewhere else now, or you have chosen another one. */
   place() {
-    const { crop } = this.world, { at } = this.crop, r = random(5); for (let i = 0; i < crop.count; i++) at[i * 4 + 1] = crop.y[i]; this.crop.moved = true;
-    this.#field(); this.clods.fill(this.#list(this.#clodSpots(r), r)); this.stones.fill(this.#list([...this.#stoneSpots(r), ...this.rocks], r)); this.pipes.geometry.dispose(); this.pipes.geometry = this.#pipeShape(); this.printed = null;
+    const r = random(5); this.#stand(); this.#field(); this.clods.fill(this.#list(this.#clodSpots(r), r)); this.stones.fill(this.#list([...this.#stoneSpots(r), ...this.rocks], r)); this.pipes.geometry.dispose(); this.pipes.geometry = this.#pipeShape(); this.printed = null;
   }
   /** What the farm shows most of, seen from the Fertobot: the part of the field in front of it. */
   #ahead() { const to = (s) => s + Math.min(6, Math.max(-6, (FIELD.x0 + FIELD.size / 2 - s) * 0.4)); return { x: to(this.spot.x), z: to(this.spot.z) }; }
@@ -103,10 +102,19 @@ export class Farm {
   }
 
   #crop(fine) {
-    const c = this.world.crop, n = c.count, at = new Float32Array(n * 4), look = new Float32Array(n * 4), state = new Float32Array(n * 4); for (let i = 0; i < n; i++) { at.set([c.x[i], c.y[i], c.z[i], c.yaw[i]], i * 4); look.set([c.size[i], c.tint[i], (i * 0.618) % 1, 0], i * 4); }
-    const bend = { height: 0.45, give: 0.009, eaten: true, push: true }, plain = leafMaterial(this.tex, 'cropFar', bend, { veins: false }); this.leaves = leafMaterial(this.tex, 'crop', bend); this.shapes = [0, 1, 2, 3].map((d) => (d < 3 ? [3, 17, 29] : [3, 17]).map((s) => cropPlant(s, d)));
-    this.crop = new Planting(this.group, this.leaves, [{ shapes: this.shapes[0], to: fine ? 5 : 3.4 }, { shapes: this.shapes[1], to: 11, material: plain }, { shapes: this.shapes[2], to: 22, material: plain }, { shapes: this.shapes[3], to: 80, material: plain }], { at, look, state, size: 0.6, tall: 0.5, shade: { near: this.shapes[1], far: this.shapes[3], to: fine ? 42 : 20 } }); this.plantings.push(this.crop); this.easing = new Set();
+    const c = this.world.crop, n = c.count, at = new Float32Array(n * 4), look = new Float32Array(n * 4), state = new Float32Array(n * 4); for (let i = 0; i < n; i++) { at.set([c.x[i], 0, c.z[i], c.yaw[i]], i * 4); look.set([c.size[i], c.tint[i], (i * 0.618) % 1, 0], i * 4); }
+    const own = { own: true, eaten: true, push: true }, plain = leafMaterial(this.tex, 'cropFar', own, { veins: false }), s = (this.low = this.#shapes('medium')); this.leaves = leafMaterial(this.tex, 'crop', own);
+    this.crop = new Planting(this.group, this.leaves, [{ shapes: s[0], to: fine ? 5 : 3.4 }, { shapes: s[1], to: 11, material: plain }, { shapes: s[2], to: 22, material: plain }, { shapes: s[3], to: 80, material: plain }], { at, look, state, shade: { near: s[1], far: s[3], to: fine ? 42 : 20 } }); this.plantings.push(this.crop); this.easing = new Set(); this.#grow();
   }
+  /** Plants of one size, in four amounts of detail: three that differ, and two for far away. */
+  #shapes(size) { this.sizes ??= {}; return (this.sizes[size] ??= [0, 1, 2, 3].map((d) => (d < 3 ? [3, 17, 29] : [3, 17]).map((s) => cropPlant(s, d, size)))); }
+  /** Your field has this size of plants now, all of them whole. */
+  #grow() {
+    const { kind, is } = this.world.crop, s = (this.shapes = this.#shapes(kind)); this.kind = kind; U.uOwn.value.y = is.give;
+    this.crop.dress(s, [s[1], s[3]], 1.34 * is.height, 1.12 * is.height); this.crop.state.fill(0); this.easing.clear(); this.#stand();
+  }
+  /** Every plant on the ground. Those that made way for a Fertobot go where you never see them. */
+  #stand() { const { crop } = this.world, { at } = this.crop; for (let i = 0; i < crop.count; i++) at[i * 4 + 1] = crop.stands(i) ? crop.y[i] : -999; this.crop.moved = true; }
 
   /** Loose clods and stones, each one a solid lump. */
   #lumps() {
@@ -124,12 +132,12 @@ export class Farm {
   #stoneSpots(rnd) { const c = this.#ahead(), list = []; for (let i = 0; i < STONES; i++) { const x = c.x - 11 + rnd() * 22, z = c.z - 11 + rnd() * 22, d = outside(x, z); if (d < 0 || d > PATH_WIDTH + 1) continue; const rut = Math.min(Math.abs(d - 1.1), Math.abs(d - 2.4)), k = (0.004 + 0.02 * rnd() ** 5) * (rut < 0.2 ? 0.5 : 1); list.push({ x, z, y: groundHeight(x, z, this.spots) + k * 0.2, size: k }); } return list; }
 
   #neighbours(fine) {
-    // The same crop to the north, maize to the west; both ends of the field are framed by more crop
+    // Low crop to the north, maize to the west; both ends of the field are framed by more crop
     const [west, east] = MAIZE, o = west.x1, end = east.x0, deep = fine ? 30 : 16, crop = [], maize = [];
     for (let x = -8; x < 44; x += ROW) for (let z = o; z > o - deep; z -= 0.46) if (x > o + 1 || z < o) { if (x < o && z > o - 0.5) continue; crop.push({ x: x + (rnd() - 0.5) * 0.08, z: z + (rnd() - 0.5) * 0.14, size: 0.84 + rnd() * 0.36 }); }
     for (let z = west.z0; z < west.z1; z += 0.7) for (let x = o; x > (fine ? west.x0 : o - 11); x -= 0.3) maize.push({ x: x + (rnd() - 0.5) * 0.08, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
     for (let x = 0; x < 34; x += ROW) for (let z = end; z < end + 16; z += 0.46) crop.push({ x: x + (rnd() - 0.5) * 0.08, z, size: 0.84 + rnd() * 0.36 }); for (let z = east.z0; z < east.z1; z += 0.7) for (let x = end; x < east.x1; x += 0.32) maize.push({ x, z: z + (rnd() - 0.5) * 0.12, size: 0.86 + rnd() * 0.28 });
-    this.#plant(leafMaterial(this.tex, 'crop2', { height: 0.45, give: 0.009 }, { veins: false }), [{ shapes: this.shapes[1], to: 9 }, { shapes: this.shapes[2], to: 18 }, { shapes: this.shapes[3], to: 70 }], crop, { size: 0.6, tall: 0.5, shade: { near: this.shapes[2], far: this.shapes[3], to: 30 } });
+    this.#plant(leafMaterial(this.tex, 'crop2', { height: 0.45, give: 0.009 }, { veins: false }), [{ shapes: this.low[1], to: 9 }, { shapes: this.low[2], to: 18 }, { shapes: this.low[3], to: 70 }], crop, { size: 0.6, tall: 0.5, shade: { near: this.low[2], far: this.low[3], to: 30 } });
     this.#plant(leafMaterial(this.tex, 'maize', { height: 1.8, give: 0.0045 }, { veins: false, rough: 0.55 }), [{ shapes: [1, 2, 3].map((s) => maizePlant(s, 1)), to: 9.5 }, { shapes: [1, 2].map((s) => maizePlant(s, 2)), to: 18 }, { shapes: [1, 2].map((s) => maizePlant(s, 3)), to: 80 }], maize, { size: 1.6, tall: 1.8, shade: { near: [maizePlant(1, 2)], far: [maizePlant(2, 3)], to: 34 } });
   }
 
@@ -196,6 +204,7 @@ export class Farm {
 
   update(dt, camera, envMap, env) {
     const { world } = this, { crop, soil, herd } = world, sat = Math.min(1, Math.max(0, (soil.th[0] - 0.12) / 0.3)), wet = Math.max(sat ** 1.3, Math.min(1, world.now.rain / 6)); this.wet.value += (wet - this.wet.value) * Math.min(1, dt * 1.5); U.uWet.value = this.wet.value; U.uRain.value += (Math.min(1, world.now.rain / 8) - U.uRain.value) * Math.min(1, dt * 0.8); this.pool.value = Math.min(1, soil.pond / 0.003);
+    if (this.kind !== crop.kind) this.#grow();
     // Plants being eaten or trodden down move smoothly to their new shape
     for (const i of crop.changed) this.easing.add(i); crop.changed.clear();
     if (this.easing.size) { const s = this.crop.state, k = 1 - Math.exp(-dt * 7); for (const i of this.easing) { const j = i * 4, a = crop.eaten[i] - s[j], b = crop.flat[i] - s[j + 1]; s[j] += a * k; s[j + 1] += b * k; s[j + 2] = crop.fx[i]; s[j + 3] = crop.fz[i]; if (Math.abs(a) + Math.abs(b) < 0.004) { s[j] = crop.eaten[i]; s[j + 1] = crop.flat[i]; this.easing.delete(i); } } this.crop.moved = true; }

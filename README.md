@@ -27,6 +27,32 @@ The panel faces the same way as the camera. On the south side of the field both 
 
 Animals walk in beside the first Fertobot until you choose an entry point yourself.
 
+## Plant size
+
+Press one of the six buttons under **Plant size** to plant the whole field with plants of that size. The neighbours' fields stay as they are.
+
+| Size | Height | About as high as | Fertobot spots a cow up to | a goat up to |
+| --- | --- | --- | --- | --- |
+| Seedlings | 12 cm | most crops after a few weeks | 7 m | 4.5 m |
+| Small | 25 cm | spinach | 7 m | 4.5 m |
+| **Medium**, at first | 45 cm | groundnut | 7 m | 4.5 m |
+| Large | 80 cm | brinjal | 6 m | 2.5 m |
+| Tall | 1.2 m | cotton | 2 m | 1.5 m |
+| Very tall | 1.8 m | sunflower | 2 m | 2 m |
+
+The distances are for the OV2640 on a clear day, while no plants are eaten. The camera sits 1.29 m above the ground, so in crops of 1.2 m and more it looks into the leaves. For such crops it would have to be mounted higher.
+
+What else changes with the size:
+
+- **Wind:** the higher the crop, the less wind reaches the panel. In the 1.8 m crop a gust pushes the post only a third as hard as in the medium one.
+- **Sunlight:** only the 1.8 m crop is higher than the panel. On a clear winter day the panel makes 6 to 8% less, most of that lost in the morning and evening. Plants that have been eaten shade nothing.
+- **Soil:** between small plants the sun dries the bare ground quickly, and only its top. Large plants drink more, and from deeper down.
+- **Animals:** a small animal disappears in a high crop. Animals eat high plants at the height of their mouth. An elephant takes several small plants at once, or tears a piece off a big one.
+
+Plants of 80 cm and more are taken out close to a Fertobot, as you would do to dig it in.
+
+The heights of the real crops come from [FAO-56, table 12](https://www.fao.org/4/x0490e/x0490e0b.htm). To change a size, change its numbers in `CROPS` in `src/config.js` and how it is drawn in `BUILD` in `src/scene/plants.js`. `npm test` checks that the two agree.
+
 ## The camera
 
 Click the camera on a Fertobot, or **Camera** beside it, to see its live picture and to choose which camera is fitted. Each Fertobot keeps its own.
@@ -119,12 +145,13 @@ No two visits are the same. Each animal has its own character (bold or careful, 
 
 How often each kind does this is in `ways` in `src/animals/species.js`. How often a nilgai and a cow look up comes from field studies (Bayani and Watve 2016, Kluever et al. 2008). The values marked est. are estimates.
 
-The Fertobot reacts as `esp32_wifi_cam.ino` does: it sleeps, wakes when the motion sensor feels warmth moving, checks 4 photos a second, and needs two photos in a row with an animal before the buzzer rings for 5 seconds. The buzzer is switched off at first, so that the animals can eat. The motion sensor reaches about 7 m, so animals that enter further away are not noticed until they come near.
+The Fertobot reacts as `esp32_wifi_cam.ino` does: it sleeps, wakes when the motion sensor feels warmth moving, checks 4 photos a second, and needs two photos in a row with an animal before the buzzer rings for 5 seconds. The buzzer is switched off at first, so that the animals can eat. The motion sensor reaches about 7 m, and less in high plants, so animals that enter further away are not noticed until they come near.
 
 These parts are estimates, to be replaced when you have tests on the real product:
 
-- How sure the AI is of each animal, and what it calls it (`known`, `swing` and `seenAs` in `src/animals/species.js`). These match what the default model (YOLOv9-c) said about 720 pictures from the simulated OV2640 with its infrared filter. Real animals may give other numbers. The default model has no goat, boar, nilgai or deer.
+- How sure the AI is of each animal, and what it calls it (`known`, `swing` and `seenAs` in `src/animals/species.js`). These match what the default model (YOLOv9-c) said about 720 pictures from the simulated OV2640 with its infrared filter, all with plants of medium size. For other sizes the simulator works out how much of the animal shows past the leaves. Real animals may give other numbers. The default model has no goat, boar, nilgai or deer.
 - How loud the buzzer is (`buzzerDb` in `src/config.js`) and how loud a sound must be to frighten each animal (`startle` in `src/animals/species.js`).
+- How heavy a plant of each size is, how easily it is trodden down, how far the wind bends it and how deep it drinks (`CROPS` in `src/config.js`).
 - How quickly the wind recovers behind the tall maize (`RECOVERY` in `src/physics/wind.js`).
 - How much noise in a photo makes the AI miss animals (`noisy`, `clean` and `greySkill` in `src/config.js`).
 - The camera values marked `(est.)` in `CAMERAS` in `src/config.js`, and how each camera treats colours and sharpness (`LOOK` in `src/scene/footage.js`).
@@ -139,14 +166,15 @@ These parts are estimates, to be replaced when you have tests on the real produc
 | Colour of the sky and light on the farm | Sunlight scattered by air, haze and clouds, scaled to the figure above | `scene/sky.js` |
 | Fog | Koschmieder visibility, Beer-Lambert fading, light scattered through a 150 m layer | `physics/air.js`, `physics/sun.js` |
 | Rain | Marshall-Palmer drop sizes, Atlas fall speeds, carried by the wind, stopped by leaves, animals and the panel | `physics/air.js`, `scene/rainfall.js` |
-| Wind | Logarithmic height profile, shelter behind the neighbours' tall maize, Kaimal gusts in which fast air comes down and slow air rises | `physics/wind.js` |
+| Plants | Six sizes of one crop. Its leaves hide animals, body heat and sunlight (Beer-Lambert), by how much leaf is in the way and still uneaten | `physics/crop.js`, `scene/plants.js` |
+| Wind | Logarithmic height profile over the crop and slower air inside it, shelter behind the neighbours' tall maize, Kaimal gusts in which fast air comes down and slow air rises | `physics/wind.js` |
 | Wind force | Flat-plate force on the panel, drag on its frame and on the pipe; gusts smaller than the panel push it less (Vickery) | `physics/post.js` |
 | Standing, bending or falling | Bending pipe on yielding soil: it sways, stays bent if overloaded, works loose and falls | `physics/post.js` |
-| Soil water and strength | Richards equation for loam, rain water standing in the furrows, Manning run-off, FAO-56 evaporation and drying; wet soil holds less | `physics/soil.js` |
-| Solar and battery | Light on the tilted (or leaning) panel, cell heating, limits on charging | `physics/fertobot.js` |
+| Soil water and strength | Richards equation for loam, rain water standing in the furrows, Manning run-off, FAO-56 water use of the plants and drying of the bare ground between them; wet soil holds less | `physics/soil.js` |
+| Solar and battery | Light on the tilted (or leaning) panel, shade from plants that are higher, cell heating, limits on charging | `physics/fertobot.js` |
 | Animals | Stride from the Froude number, appetite from body weight, hoof pressure on the soil, grip on wet ground | `physics/animals.js`, `physics/herd.js` |
 | Behaviour | Random choices round measured or estimated averages for each kind of animal | `physics/behaviour.js` |
-| Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
+| Motion sensor, AI and buzzer | Body heat against air temperature, size in the photo, what the leaves hide, contrast left by fog and rain, loudness against wind and rain noise | `physics/guard.js` |
 | Camera | Electrons collected in each pixel, their noise, shutter time and gain, infrared light fading with distance and beside the middle of its beam, fog lit up by it, Wi-Fi signal | `physics/cameras.js` |
 | Camera picture | Lens, motion blur, coloured pixels, infrared daylight where there is no filter, colour filling (simple averages in the OV2640, Malvar in the IP camera), white balance, tone curve, noise reduction, sharpening, JPEG or H.264 with the rule by which the x264 encoder skips what has hardly changed | `scene/footage.js` |
 
@@ -157,7 +185,9 @@ These parts are estimates, to be replaced when you have tests on the real produc
 - The Fertobots do not talk to each other. Each one only knows what its own sensor and camera notice.
 - One soil type (loam) and one site (23° N, 78° E), both changeable in the code.
 - About one raindrop in 60 is drawn (fewer on phones). Sizes and speeds are realistic, and the soil gets the full rainfall.
-- Only the maize shelters the Fertobot. The trees and the farmhouse do not slow the wind.
+- All six sizes are the same broad-leaved plant at the same distances. A real crop of that height hides more or less, depending on its leaves and how close it is planted.
+- Rain that stays on the leaves, and Wi-Fi made weaker by high plants, are left out.
+- Only the crops slow the wind, not the trees and the farmhouse.
 - Fog and wind are set separately, so you can choose pairs that rarely happen outdoors, such as dense fog in a gale.
 - The normal views are brightened at night, as your eyes would do. The Fertobot's camera gets only the real light.
 - A camera you have just fitted is ready at once. After an empty battery it needs its real starting time, 35 seconds for the IP camera.

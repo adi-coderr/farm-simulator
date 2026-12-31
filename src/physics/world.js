@@ -5,7 +5,7 @@ import { airDensity, betaFromRain, betaFromVisibility, satVapour } from './air.j
 import { LUMENS_PER_WATT, irradiance, moonPosition, moonlight, sunPosition, sunTime } from './sun.js';
 import { Wind } from './wind.js';
 import { APART, FIELD, MAIZE, standAt, standNext } from './land.js';
-import { Soil, et0 } from './soil.js';
+import { Soil, et0, thirst } from './soil.js';
 import { Crop } from './crop.js';
 import { Herd } from './herd.js';
 import { Fertobot } from './fertobot.js';
@@ -34,7 +34,7 @@ export class World {
     this.now = { ...PRESETS.sun };      // what the weather has eased to
     this.year = year; this.day = dayOfYear; this.hour = hour; this.timeScale = 60; this.cameraOn = false;
     this.spots = [standAt(0, 0)];       // where each Fertobot stands and which way it looks; the parts below share this list
-    this.rnd = rnd; this.wind = new Wind(SITE.cropHeight, rnd, MAIZE, this.spots); this.soil = new Soil(); this.crop = new Crop(this.spots); this.herd = new Herd(this.crop, rnd, this.spots);
+    this.rnd = rnd; this.crop = new Crop(this.spots); this.wind = new Wind(this.crop.is.height, rnd, MAIZE, this.spots); this.soil = new Soil(); this.herd = new Herd(this.crop, rnd, this.spots);
     this.bots = [new Fertobot(this.spots[0], this.wind, rnd)]; this.chosen = 0;
     this.step(0);
   }
@@ -54,6 +54,10 @@ export class World {
     }
     this.chosen = Math.min(this.chosen, n - 1); this.#moved();
   }
+  /** Plant the field anew with plants of another size: one of CROPS in config.js. */
+  grow(size) { this.crop.grow(size); this.wind.over(this.crop.is.height); this.wind.moved(); for (const a of this.herd.list) a.carry = 0; this.regrow(); }
+  /** Every plant is whole again, but a Fertobot that lies on the ground flattens those under it anew. */
+  regrow() { this.crop.regrow(); for (const b of this.bots) b.crushed = false; }
   /** Dig the chosen Fertobot in at another spot, as near to (x, z) as it can stand. */
   place(x, z) { this.bot.moveTo(this.#free(x, z, this.spot)); this.#moved(); }
   /** The spot nearest to (x, z). If an animal or another Fertobot is there, it is further along the row. */
@@ -97,8 +101,8 @@ export class World {
 
     // Soil water: sunlight in, less heat radiated back to the sky (FAO-56; cloud holds it in)
     const e = (this.humidity * satVapour(this.temp)) / 1000, sky = 5.67e-8 * (this.temp + 273.15) ** 4 * (0.34 - 0.14 * Math.sqrt(e)) * (1 - 0.8 * n.cloud);
-    this.et = et0(this.light.ghi * (1 - SITE.albedo) - sky, this.temp, this.humidity, this.wind.mean(2));
-    if (sim > 0) this.soil.step(sim, n.rain / 3.6e6, this.et);
+    this.et = et0(this.light.ghi * (1 - SITE.albedo) - sky, this.temp, this.humidity, this.wind.drying);
+    if (sim > 0) this.soil.step(sim, n.rain / 3.6e6, this.et, thirst(this.crop.is));
   }
   /** Share of an object's contrast left after d metres of this air. */
   contrastAt(d) { return Math.exp(-this.beta * d); }

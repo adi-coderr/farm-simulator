@@ -79,8 +79,8 @@ export function moonlight(moon, weather) {
   const { ghi, dni, dhi } = irradiance({ dir: moon.dir, e0: 1 }, weather, false), k = moon.power / SOLAR_CONSTANT; return { ghi: ghi * k, dni: dni * k, dhi: dhi * k };
 }
 
-/** Light on a tilted plane with unit normal n (isotropic sky model). */
-export function planeOfArray({ ghi, dni, dhi }, sunDir, n, albedo) {
+/** Light on a tilted plane with unit normal n (isotropic sky model). `sunny`, `sky`: share of the sun's and of the sky's light that nothing keeps away from it. */
+export function planeOfArray({ ghi, dni, dhi }, sunDir, n, albedo, sunny = 1, sky = 1) {
   const cos = Math.max(0, sunDir.x * n.x + sunDir.y * n.y + sunDir.z * n.z);
-  return dni * cos + dhi * (1 + n.y) / 2 + ghi * albedo * (1 - n.y) / 2;
+  return dni * cos * sunny + (dhi * (1 + n.y) / 2 + ghi * albedo * (1 - n.y) / 2) * sky;
 }

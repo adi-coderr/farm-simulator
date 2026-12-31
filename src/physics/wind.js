@@ -1,5 +1,5 @@
 // Wind near the ground: a mean profile for low crop, slower air behind tall maize, and gusts with the Kaimal spectra.
-const KAPPA = 0.41, N = 32, TWO_PI = 2 * Math.PI, ZREF = 1.4;
+const KAPPA = 0.41, N = 32, TWO_PI = 2 * Math.PI;
 const RECOVERY = 15; // plant heights for the wind to win back 63 percent of what a tall stand took (est.)
 
 /** Air over and inside a crop of height h, for 1 m/s of wind at 10 m: friction velocity, mean speed, size of the gusts. */
@@ -10,6 +10,8 @@ function surface(h) {
   return { h, d, us, inside, mean: (z) => (z >= h ? log(z) : log(h) * inside(z)), gust: (z) => us * (z >= h ? Math.min(1, 0.82 + (0.18 * (z - h)) / h) : 0.82 * inside(z)) };
 }
 
+export const LOW = surface(0.45); // low crop: the neighbours', and the usual ground for formulas that ask for the wind
+
 export class Wind {
   /**
    * `stands`: blocks of tall crop { x0, x1, z0, z1, h } that shelter the Fertobots, which are at `spots`. This is the air
@@ -17,8 +19,8 @@ export class Wind {
    * of them is a LocalWind.
    */
   constructor(cropHeight, rnd = Math.random, stands = [], spots = [{ x: 0, z: 0 }]) {
-    this.spots = spots; this.home = { x: 0, z: 0 }; this.moves = 0; this.crop = surface(cropHeight); this.h = cropHeight; this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
-    this.U10 = 0; this.fromDeg = 0; this.lee = 0; this.wave = TWO_PI / (ZREF - this.crop.d); this.filters = new Map();
+    this.spots = spots; this.home = { x: 0, z: 0 }; this.moves = 0; this.over(cropHeight); this.stands = stands; this.tall = stands.length ? surface(stands[0].h) : null;
+    this.U10 = 0; this.fromDeg = 0; this.lee = 0;
     const lo = Math.log(0.001), step = (Math.log(3) - lo) / (N - 1);
     this.comp = Array.from({ length: N }, (_, i) => {
       const f = Math.exp(lo + i * step); // height / length of the gust
@@ -27,6 +29,8 @@ export class Wind {
       return { f, au, down, up: Math.sqrt(aw * aw - down * down), av: Math.sqrt(2 * step * (17 * f) / Math.pow(1 + 9.5 * f, 5 / 3)), pu: rnd() * TWO_PI, pv: rnd() * TWO_PI, pw: rnd() * TWO_PI };
     });
   }
+  /** The crop under it is this high now. Its gusts are timed at the height of the panel, but above a tall crop where they roll along its tops (Raupach). */
+  over(h) { this.h = h; this.crop = surface(h); this.ref = Math.max(1.4, 1.5 * h); this.wave = TWO_PI / (this.ref - this.crop.d); this.filters = new Map(); }
   set(U10, fromDeg) { this.U10 = U10; if (fromDeg !== this.fromDeg || !this.moves) { this.fromDeg = fromDeg; this.moved(); } }
   /** The wind has turned, or Fertobots stand somewhere else now: find their shelter again. */
   moved() {
@@ -37,7 +41,9 @@ export class Wind {
   /** Unit vector the wind blows towards (+x east, +z south). */
   get dir() { return heading(this.fromDeg); }
   /** Mean speed that carries the gusts across the field. */
-  get speed() { return this.mean(ZREF); }
+  get speed() { return this.mean(this.ref); }
+  /** Mean speed 2 m above low crop, whatever grows here: what the formula for drying asks for (FAO-56). */
+  get drying() { return this.mean(2, this.lee, LOW); }
 
   /** 0 in the open, 1 right behind the maize. Wind wanders about 15 degrees to each side, so nearby directions count too. */
   shelter(spot) {
@@ -50,7 +56,7 @@ export class Wind {
     return sum / all;
   }
   /** Mean speed at height z. */
-  mean(z, lee = this.lee) { const open = this.crop.mean(z); return this.U10 * (lee ? open - lee * (open - this.tall.mean(z)) : open); }
+  mean(z, lee = this.lee, crop = this.crop) { const open = crop.mean(z); return this.U10 * (lee ? open - lee * (open - this.tall.mean(z)) : open); }
   /** Strength of the gusts at height z. Behind the maize the air is slower but stirred up by the leaves. */
   stir(z, lee = this.lee) { const { crop, tall } = this; return this.U10 * (lee ? (1 - lee) * crop.gust(z) + lee * 0.82 * tall.us * (z >= crop.h ? 1 : crop.inside(z)) : crop.gust(z)); }
 

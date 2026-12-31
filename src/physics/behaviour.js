@@ -3,7 +3,6 @@
 // of its species (`ways` in animals/species.js) and of the one animal (`temper`). Each time is drawn once, when something
 // begins, so the behaviour is the same however many pictures a second are drawn.
 import { intakeRate, walkSpeed } from './animals.js';
-import { PLANT_KG } from './crop.js';
 import { FIELD, groundHeight, outside } from './land.js';
 
 const TAU = 2 * Math.PI, clamp = (x, a, b) => Math.min(b, Math.max(a, x)), wrap = (a) => a - TAU * Math.round(a / TAU);
@@ -14,6 +13,7 @@ const about = (r, mid, spread = 0.5) => mid * Math.exp(spread * bell(r));
 const until = (r, perMinute) => (perMinute > 0 ? (-60 / perMinute) * Math.log(1 - r()) : Infinity);
 const toward = (a, p) => Math.atan2(p.x - a.x, p.z - a.z), far = (p, q) => Math.hypot(p.x - q.x, p.z - q.z);
 const FULL = 0.86; // share of a plant that can be eaten; the rest is stalk
+const TRUNKFUL = [0.1, 0.35]; // kilograms that an elephant takes at a time: several small plants together, or as much as it can tear off a big one (est.)
 const NOTICE = 11; // metres from which an animal may walk over to look at the Fertobot
 
 /** No two are alike: one is bold and one careful, one restless and one slow. */
@@ -154,20 +154,21 @@ function walk(herd, a) {
   if (d < a.reach * 0.58) { a.plant = -1; return {}; } // it has stepped over it
   if (!first && d > 5) { moveOn(herd, a); return {}; } // nothing left near by
   if (!first && a.t > 9) { a.last = a.plant; a.plant = -1; a.t = 0; if (++a.tries > 1) moveOn(herd, a); return {}; } // cannot get at it: another one
-  if (d < a.reach + 0.07 && off < 0.42) { settle(a); return {}; }
+  if (d < a.reach + 0.07 && off < 0.42) { settle(herd, a); return {}; }
   const speed = d < a.reach * 0.75 && off < 0.6 ? 0 : walkSpeed(a.hip, outside(a.x, a.z) > 0.2 ? 0.32 : 0.13) * clamp((d - a.reach) / 0.5, 0, 1) * (off > 1.1 ? 0.35 : 1);
   want += steer(herd, a, want, d - a.reach); return { speed, want, head: !first && d < a.reach + 1.3 ? 0.3 : 1, straight: 1 - clamp((d - a.reach) / 2.5, 0, 1) };
 }
 /** Head down at a plant, for a few bites or for many. */
-function settle(a) { const r = a.rnd; go(a, 'eat'); a.bite = 0; a.tries = 0; a.stayFor = about(r, a.sp.ways.stay, 0.65); a.jitter = [(r() - 0.5) * 0.14, (r() - 0.5) * 0.14]; }
+function settle(herd, a) { const r = a.rnd, c = herd.crop; go(a, 'eat'); a.load = clamp(c.is.kg * c.size[a.plant], ...TRUNKFUL); a.bite = 0; a.tries = 0; a.stayFor = about(r, a.sp.ways.stay, 0.65); a.jitter = [(r() - 0.5) * 0.14, (r() - 0.5) * 0.14]; }
 
 function eat(herd, a, dt) {
   const c = herd.crop, i = a.plant, { sp, rnd: r } = a, rate = intakeRate(sp.mass * a.scale ** 3); if (i < 0) { go(a, 'walk'); return {}; }
-  a.patchFor -= dt; const h = c.height(i); a.aim.x = c.x[i] + a.jitter[0]; a.aim.y = c.y[i] + Math.max(0.06, h * 0.72); a.aim.z = c.z[i] + a.jitter[1]; const down = { head: 0, aim: true };
+  a.patchFor -= dt; const h = c.height(i), mouth = sp.trunk ? 9 : 0.85 * sp.muzzle[0] * a.scale, down = { head: 0, aim: true }; // a tall plant it eats at the height of its mouth
+  a.aim.x = c.x[i] + a.jitter[0]; a.aim.y = c.y[i] + Math.max(Math.min(0.06, h / 2), Math.min(h * 0.72, mouth)); a.aim.z = c.z[i] + a.jitter[1];
   if (a.headUp > 0.25) return down; a.stayFor -= dt;
-  if (sp.trunk) { // wraps its trunk round a whole plant, pulls it up and carries it to its mouth
-    const before = a.bite; a.bite += (dt * rate) / (PLANT_KG * c.size[i]);
-    if (before < 0.3 && a.bite >= 0.3) { a.eatenKg += c.bite(i, 1); a.carry = c.size[i]; a.fed = 0; }
+  if (sp.trunk) { // wraps its trunk round a plant, pulls it up and carries it to its mouth
+    const before = a.bite; a.bite += (dt * rate) / a.load;
+    if (before < 0.3 && a.bite >= 0.3) { const got = trunkful(c, i, a.load); a.eatenKg += got; a.carry = c.size[i] * Math.cbrt(got / (c.is.kg * c.size[i])); a.fed = 0; }
     if (before < 0.58 && a.bite >= 0.58) a.carry = 0; if (a.bite < 1) return down;
   } else {
     a.bite += (dt * sp.bites) / 60; if (a.bite < 1) return down; a.bite -= 1; a.fed = 0; a.eatenKg += c.bite(i, (rate * 60) / sp.bites);
@@ -176,9 +177,12 @@ function eat(herd, a, dt) {
   // Enough of this one. The next is close enough to turn the neck to, or a step or two away
   a.last = i; if (a.patchFor < 0) { moveOn(herd, a); return {}; }
   a.plant = choose(herd, a); if (a.plant < 0) { herd.leave(a, 'leave'); return {}; }
-  const p = { x: c.x[a.plant], z: c.z[a.plant] }, d = far(a, p); if (d > a.reach - 0.2 && d < a.reach + 0.1 && Math.abs(wrap(toward(a, p) - a.heading)) < 0.5) settle(a); else go(a, 'walk');
+  const p = { x: c.x[a.plant], z: c.z[a.plant] }, d = far(a, p); if (d > a.reach - 0.2 && d < a.reach + 0.1 && Math.abs(wrap(toward(a, p) - a.heading)) < 0.5) settle(herd, a); else go(a, 'walk');
   return down;
 }
+
+/** What an elephant takes at one go: the plant itself, as much of it as it can, and small ones that stand beside it. */
+function trunkful(c, i, most) { let got = c.bite(i, most); for (let k = 1; k < 3 && got < most * 0.8; k++) for (const j of [i - k, i + k]) if (Math.floor(j / c.perRow) === Math.floor(i / c.perRow) && j >= 0 && c.stands(j)) got += c.bite(j, most - got); return got; }
 
 /** Off to another part of the field, looking about or with its nose along the ground; or, brisker, to the place you sent it to. */
 function roam(herd, a) {
